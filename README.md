@@ -49,6 +49,8 @@ Handoff files (`SESSION_HANDOFF.md`, `blueprints/CURRENT_STATE.md`) must stay Ge
 
 ## Status (2026-10-02)
 
+> **Note 2026-12-07:** this section is a 2026-10-02 snapshot — stale at head. Truth at head: source vc13 / 0.3.3; parent Moto G 2025 on vc13; child Q8K tablet on vc12; NOT PAIRED; BLU View 5 retired. See `docs/REPO_STATE.md`.
+
 - **Source and both phones are the same build: `vc11 / 0.3.1`.** Flashed 2026-10-02 (child 10:17:56, parent 10:18:11), one flavor per device, installed `-r` so pairing and the consent grant survived. **No re-pair needed.**
 - **Backend is live.** `firestore.rules` released 2026-10-01 (chat, photos, consents, revocations, `negotiationRound`), plus `onCallRoomWritten` and `onPttClipWritten`.
 - Host gates green: verify PASS · unit **580 (290 per flavor) / 0 failures** · lint **0 errors** · functions **13/13** · rules emulator **49/49**.

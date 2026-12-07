@@ -18,7 +18,7 @@ the app installed, or a leaked/shared device.
 
 ## Files
 - `firestore.rules` — `users/{uid}`, pair-scoped `calls/{callId}`, `pairings/{uid}`, ptt clips,
-  **and the stanzas added after the 2026-10-01 deploy, which carry 21 of the 44 emulator cases**:
+  **and the stanzas added after the 2026-10-01 deploy, which carry 21 of the 49 emulator cases**:
   `chat/{messageId}`, `photos/{photoId}` + `photos/{photoId}/chunks/{index}`,
   `consents/{granteeUid}`, `revocations/{revocationId}`, and the `negotiationRound` monotonicity
   guards on the call document. Audit the whole file — the four stanzas named first are the four
