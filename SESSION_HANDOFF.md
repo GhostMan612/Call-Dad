@@ -22,7 +22,7 @@
 
 Conflict law: RULES.md > other docs; executable files (`*.gradle.kts`, `AndroidManifest.xml`) > prose.
 
-## Where we are (2026-10-01, v0.1 feature completion)
+## Where we are (2026-10-04, v0.1 feature completion)
 
 **Read this section first; the rest of the file is history.**
 
@@ -119,7 +119,7 @@ failing underneath, all invisible (see `LESSONS_LEARNED.md`). Anyone who cloned
 own corrections followed in later commits on top of it), with all five suites re-run
 `--rerun-tasks`: verify PASS, unit 520 (260 per flavor) / 0 failures, lint 0 errors,
 functions 13/13, rules emulator 44/44. **Superseded as the current count by the
-538 / 269-per-flavor row at the top of this file;** 520 was true at `4a5c555`.
+580 / 290-per-flavor row at the top of this file (the 538 / 269 row lives in `blueprints/CHECKPOINTS.md:30`);** 520 was true at `4a5c555`.
 
 The lesson is not "a gate lied once". It is that **no suite in this repo compiles
 the app**, so "five gates green" has never meant "it builds".
@@ -240,7 +240,7 @@ Three times in this session I edited something and then found the running proces
 still had the old version: the `gate` tool (a stale tool implementation silently
 omitted the rules suite, and printed GREEN), and `opencode.json` (the permission
 set is read at session start, so a new `allow` rule does not apply until the next
-session). A fix that has not been loaded yet looks *exactly* like a fix that did
+session). **CORRECTION 2026-12-07:** the 'read at session start' claim in this paragraph is FALSE — falsified 2026-10-04, when the deploy succeeded on the first attempt after the edit; see the CORRECTION blocks in `blueprints/CHECKLIST.md:195` and `blueprints/CURRENT_STATE.md:253`, and audit M-22. A fix that has not been loaded yet looks *exactly* like a fix that did
 not work, and the tempting response is to escalate — different flags, `--force`,
 retrying the deny. Don't. Say so, and hand back the command. **Third instance of
 the same shape: verify the running process is actually using the thing you

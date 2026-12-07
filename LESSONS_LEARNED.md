@@ -77,7 +77,7 @@ once, inside the store, computing a decision nobody read. Same shape as the
 `ChatViewModel.scopes` field nobody wrote. Both were "complete features, green
 gates, unusable", and both were caught only by looking for what a finished
 feature *should have touched*.
-**Check.** `ConsentEnforcementRegressionTest` (14 tests) pins each direction of
+**Check.** `ConsentEnforcementRegressionTest` (14 tests at the time; 27 at head — corrected 2026-12-07) pins each direction of
 each feature, the listener as well as the screen, and the unknown-decision case.
 The general rule: **when a feature is finished, grep for what it should have
 touched, then read the list.** A feature with no reader of its own gate is a

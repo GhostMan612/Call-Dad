@@ -55,6 +55,7 @@ v0.1 was specified here as sovereign P2P-first (LAN → rendezvous → DTN) with
 
 - Kid taps giant button → Dad rings on LAN in <3s (human-measured), voice intelligible, hangup one tap.
 - Remote (different networks): call connects via rendezvous relay (signaling only; media E2EE, relay never sees keys).
+> **Correction 2026-12-07 (audit m-51):** the LAN / rendezvous acceptance above is superseded — shipped signaling is Firebase + WebRTC pair-scoped rooms (ADR-015/ADR-005, RULES §1.7a); 'Dad rings on LAN in <3s' and 'remote via rendezvous relay' are not live acceptance criteria.
 - Text + voice memo + photo each deliver Dad↔Kid with receipt, survive app restart.
 - Airplane-mode-with-WiFi / hotspot / no-internet-direct modes per BP-04 matrix pass on Moto G (human evidence).
 - Kid cannot reach anyone but Dad; cannot open settings/browser/store from app (kid-UX audit per `docs/kid-safe-ux.md`).

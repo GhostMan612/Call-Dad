@@ -5,7 +5,7 @@
 > doc-truth pass that pinned the recorded counts to the suite.
 > Superseded history lives in git. **"Device-proven" anywhere below means proven under the
 > build named in that row** — vc5, vc6 or vc7, all superseded. No `SPEC_SHEET` §2 feature has
-> been exercised on any build after vc7, including the vc11 installed on both phones.
+> been exercised on any build after vc7, including the vc11 installed on both phones. *(Stale at head 2026-12-07 — see `docs/REPO_STATE.md`.)*
 
 ## Toolchain (source of truth: `gradle/libs.versions.toml`, ADR-004)
 
@@ -81,6 +81,7 @@ Backend: `firestore.rules`, `functions/index.js` + `functions/ring.js` + `functi
 | K14 | PTT clips clipped at the end of the last word when the button was released immediately | **CLOSED 2026-09-30, DEVICE-PROVEN on both phones, both directions**: no clipping, no dropped syllables. `stopTransmitting` waits `ENCODER_DRAIN_MS` (700ms) so the AAC encoder flushes before the MPEG-4 container is finalised |
 | K15 | `firebase-functions@6.1.0` is behind current; the deploy CLI warned | **CLOSED — see K16** |
 | K20 | Clip pruning and terminal-room deletion are client-triggered, so a pair that never opens the app never prunes | ACCEPTED: Firestore TTL would need a scheduled function and a billed index; the leak only accrues for a pair that stops using the app entirely. Cheaper than a nightly bill, and a dormant pair costs cents. Revisit if the app gains real usage |
+| K21 | Keyguard takeover (locked-phone ring traps grown-up) | **OPEN, never verified, since vc9; fixed in vc10 (runtime `setShowWhenLocked(false)`), NEVER VERIFIED on device.** Registered 2026-12-07 (audit m-32 / artifact F20); previously referenced without a registry row at `SESSION_HANDOFF.md:190,246`, `blueprints/CHECKLIST.md:162,246`, `CURRENT_STATE.md:224,284,304` (line numbers at this PR head), `RULES.md:102`, `LESSONS_LEARNED.md:139`. See also M-20: the manifest still declares `showWhenLocked`/`turnScreenOn`. |
 
 ## Last gates (2026-10-01, this lane, re-run `--rerun-tasks` against `313e566` — first recorded at `4a5c555`)
 
@@ -103,6 +104,8 @@ so `assembleParentDebug` is the only thing that has ever caught that class, and
   Studio JBR — the
   emulator refuses to start without a JVM, which is how the suite went missing
   in the first place.
+
+- **CORRECTION 2026-12-07:** the 'Last gates' row above mixes two runs — unit 580/290 came with rules 49/49 (G-AUDIT, 2026-10-02); 44/44 came with unit 538/269 (G-ALL, 2026-10-01). No single run produced 580 + 44/44. Canonical rows live in `blueprints/CHECKPOINTS.md` (G-ALL, G-AUDIT, G-NAMES); see audit M-25/M-29.
 
 ### The build gate is no longer hypothetical — 2026-10-02
 
@@ -141,7 +144,7 @@ than merely green.
    emulator, but no phone has executed a single chat write, a photo transfer, a
    consent grant, or an ICE restart against them.
 3. **The build that sat on both phones until 2026-10-02 was vc10, and vc10 lies
-   about the kill switch.** Both devices now run vc11 / 0.3.1 (table below), but the
+   about the kill switch.** Both devices now run vc11 / 0.3.1 (table below), *(Stale at head 2026-12-07 — see `docs/REPO_STATE.md`.)* but the
    defect is why the version bump existed: vc10 did not enforce the consent gate on
    calling or the walkie talkie in either direction and did not stop chat/photo
    downloads, so a parent on vc10 was told the app was switched off while it was not.
@@ -190,7 +193,7 @@ a 600×1024 **tablet** and the text did not match the hardware in the child's ha
 
 **THE TARGET FLEET CHANGED 2026-10-03.** The Q8K tablet replaces the BLU View 5
 as the child device; the Moto G 2025 remains the parent. Source and BOTH target
-devices are now the same build, **vc12 / 0.3.2** — the first time since vc7, and
+devices are now the same build, **vc12 / 0.3.2** *(Stale at head 2026-12-07 — see `docs/REPO_STATE.md`.)* — the first time since vc7, and
 the first time on hardware that has the wakeup-path kill switch at all.
 
 The BLU was left untouched on vc11 rather than uninstalled: `adb uninstall` is
@@ -258,7 +261,7 @@ line's model field.
 
 ### Operator-witnessed behaviour (CLAIMED by operator, not lane-verified)
 
-- Both phones call and answer each other; video good. **First proven E2E call.** (Proven under vc7. Re-prove under **vc11**, which is what is on both phones now — a call proved on vc10 would not have cleared the consent gate, so that proof was never worth collecting.)
+- Both phones call and answer each other; video good. **First proven E2E call.** (Proven under vc7. Re-prove under **vc11**, which is what is on both phones now *(Stale at head 2026-12-07 — see `docs/REPO_STATE.md`.)* — a call proved on vc10 would not have cleared the consent gate, so that proof was never worth collecting.)
 - PTT works both directions.
 - A call completes on **mobile data with Wi-Fi off** (operator-witnessed), so the Open Relay path is proven for a normal NAT (K8).
 - PTT tail clipping FIXED and re-verified on both phones, both directions: no clipping,
@@ -269,7 +272,7 @@ line's model field.
 ### NOT claimed
 
 - **Every feature in `SPEC_SHEET.md` §2 is BUILT, DEPLOYED and INSTALLED, and none
-  is WITNESSED.** `vc11 / 0.3.1` is on both phones as of 2026-10-02 (10:17:56 child,
+  is WITNESSED.** `vc11 / 0.3.1` is on both phones as of 2026-10-02 (10:17:56 child, *(Stale at head 2026-12-07 — see `docs/REPO_STATE.md`.)*
   10:18:11 parent), and the rules are live. "Installed" is not "working": no phone
   has yet made a call, sent a text, exchanged a photo, granted a consent, or
   recovered an ICE restart against this build. Treat every §2 row as **untested on
@@ -280,14 +283,14 @@ line's model field.
   grown-up on their own lock screen, were both open on the child's phone under vc7.
   vc10 contained the fixes (K12 quiet PTT channel, K21 keyguard) and vc11 carries
   them. Whether they work is exactly the question the next operator session answers.
-- **The Firestore rules deployed live are the vc10 set (2026-10-01).** Chat, photos, consents, revocations and `negotiationRound` are emulator-tested (44/44) AND live. The emulator suite is the only evidence for them until a phone exercises them, so the rules are now deployed-but-unwitnessed, which is a different and better state than emulator-only — but it is not "proven".
+- **The Firestore rules deployed live are the vc10 set (2026-10-01).** *(Stale at head 2026-12-07 — see `docs/REPO_STATE.md`.)* Chat, photos, consents, revocations and `negotiationRound` are emulator-tested (44/44) AND live. The emulator suite is the only evidence for them until a phone exercises them, so the rules are now deployed-but-unwitnessed, which is a different and better state than emulator-only — but it is not "proven".
 - **The consent kill switch has never been exercised on a device, and the version
   that sat on both phones until 2026-10-02 was a lie.** vc10 ships a "Turn
   everything off" button that enforced nothing on calling or the walkie talkie, in
   either direction, and did not stop photo or chat downloads. The parent's own grant
   sequence was also unreadable on the parent's phone, so the button could not act at
   all. All of it is fixed in vc11 / 0.3.1, pinned by
-  `ConsentEnforcementRegressionTest`, and vc11 is **now installed on both phones**.
+  `ConsentEnforcementRegressionTest`, and vc11 is **now installed on both phones**. *(Stale at head 2026-12-07 — see `docs/REPO_STATE.md`.)*
   Until a human grants a scope and watches a child lose it, the honest statement is
   that no version of this app has ever demonstrably enforced a kill switch.
 - **vc11 is on the phones and has still never been run by a human.** That is a new
@@ -295,7 +298,7 @@ line's model field.
   "complete" in, twice — and both declarations were wrong. Compilation, packaging
   and installation are now proven; behaviour is not, and an install that succeeds
   is the *weakest* possible evidence that a feature works.
-- **Photo sharing has never sent a real photo.** The transport, digest, ordering, downscale policy and rules are all proven (byte-proof on synthetic fixtures, 44/44 emulator), but the Bitmap→WEBP path, the picker, and the screen have never run against a camera image. That is the largest untested surface in the app.
+- **Photo sharing has never sent a real photo.** The transport, digest, ordering, downscale policy and rules are all proven (byte-proof on synthetic fixtures, 44/44 emulator — stale at head, suite is 49/49; see `docs/REPO_STATE.md`), but the Bitmap→WEBP path, the picker, and the screen have never run against a camera image. That is the largest untested surface in the app.
 - **`app/proguard-rules.pro` is written but UNTESTED** — 74 real keep rules (`org.webrtc.**`, Firebase/GMS, the three `fcm/` services, the WebView JS bridge, ML Kit) plus line-number tables for readable release traces — and no release build has ever run, so nothing has proved them. A missing keep rule there is a runtime crash, not a smaller APK, which is exactly why it must not be assumed correct.
 - **Text chat has never survived an app restart on a device.** The prune keeps unread history, but that is a source-level claim.
 - K12's screen-off PTT push, K21 (keyguard), and K17's tightened pairing read remain unproven on any build.

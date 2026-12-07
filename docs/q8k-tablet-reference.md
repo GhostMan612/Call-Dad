@@ -23,7 +23,7 @@
 | Build date | Fri Jul 25 09:29:47 CST 2025 |
 | Form factor | `ro.build.characteristics = tablet` |
 
-**Serial — resolve at run time, never hardcode:** `Q8KQ1219PC002109`.
+**Serial — resolve at run time, never hardcode:** `[REDACTED 2026-12-07 — see audit B-04; git history still contains it, history rewrite needs Glenn's decision]`.
 It is 16 digits, and `tools/verify_project.py` FAILS the gate on any 14+ digit
 serial in a tracked file. Use `adb devices -l` (or the `device-evidence` tool)
 and map the role from the model field, exactly as `flash.md` §0 says.
@@ -184,7 +184,7 @@ Capture anything you will want and cannot get back:
       force-stop this app, then call. A check with the app OPEN passes on vc11
       and proves nothing; that hole is what vc12 exists to close.
 - [ ] A real call (SD 30, 32-bit, different WebRTC path than either phone)
-- [ ] Game win/lose labelling **on both devices** (fixed in vc12 source — the
+- [ ] Game win/lose labelling **on both devices** (fixed in vc13 source — the
       parent's phone used to congratulate Dad when the child won)
 - [ ] Ask Helper tile is **absent** — confirm that is what you see, and do not
       file it as a missing feature

@@ -30,7 +30,7 @@
   "allowlist_v01": ["DAD"],
 
   "features_v01": [
-{ "id": "voice_call", "status": "SHIPPED + DEVICE-PROVEN UNDER vc7 ONLY (2026-09-30)", "note": "NOT re-proven on any build after vc7, including the vc11 now installed on both phones. A vc7 proof is not a current-build proof." },
+{ "id": "voice_call", "status": "SHIPPED + DEVICE-PROVEN UNDER vc7 ONLY (2026-09-30)", "note": "NOT re-proven on any build after vc7, including the vc13 parent / vc12 child split (NOT PAIRED). A vc7 proof is not a current-build proof." },
     { "id": "video_call", "status": "SHIPPED + DEVICE-PROVEN UNDER vc7 ONLY (2026-09-30)", "decision": "ADR-005 WebRTC", "note": "NOT re-proven on any build after vc7." },
     { "id": "voice_memo", "status": "SHIPPED + DEVICE-PROVEN UNDER vc7 ONLY (2026-09-30)", "note": "walkie-talkie voice clips, ADR-016; NOT the Concentus Opus path below. NOT re-proven on any build after vc7." },
     { "id": "photo_share_chunked_verified", "status": "SHIPPED (source)", "blueprint": "BP-04" },
@@ -62,7 +62,7 @@
     "media": "stream-webrtc-android 1.3.10 (DTLS-SRTP + Opus internally) — NO Concentus",
     "camera": "CameraX 1.4.2 (video call only; no camera is used for photos)",
     "signaling": "Firebase Firestore 34.19.0, pair-scoped rooms calls/{uidA_uidB}",
-    "wakeup": "Firebase Cloud Messaging + a foreground service, token-targeted (ADR-016)",
+    "wakeup": "Firebase Cloud Messaging + a foreground service, token-targeted (ADR-007/ADR-013/ADR-015)",
     "pairing": "unbundled ML Kit barcode 18.3.1 + ZXing 3.5.3 fallback — the one named exception to RULES §1.7 (recorded in RULES §1.7a and CURRENT_STATE K9; no ADR exists for it: ADR-009 is the Phase-7 data-channel decision and does not mention ML Kit)",
     "local_storage": "DataStore 1.1.1 + an in-memory peer store — NO Room, NO SQLCipher, NO KSP, NO OkHttp",
     "compat": "compileSdk 35 / targetSdk 35 / minSdk 26 (ADR-001-B)"
@@ -84,16 +84,16 @@
     "rooms": "calls/{uidA_uidB} — the id IS the two UIDs, so rules authorize from the path alone. Fields: status, seq, callerUid, calleeUid, offer, answer, callerCandidates, calleeCandidates, renegotiating, negotiationRound, updatedAt. One level below the room: ptt/, chat/, photos/{photoId} + photos/{photoId}/chunks/{index}, consents/{granteeUid}, revocations/{revocationId}. Also users/{uid}.fcmToken (owner-only) and pairings/{uid} (get by id only, no list)",
     "media": "never via Firebase; DTLS-SRTP end to end",
     "credentials": "google-services.json is gitignored and operator-placed",
-    "deployed": "vc10 ruleset, RELEASED 2026-10-01 to calldad-508d7 — chat, photos (manifest + chunks), consents, revocations and the negotiationRound guards ARE live. Deployed-but-UNWITNESSED: no phone has run a single chat write, photo transfer, consent grant or ICE restart against them."
+    "deployed": "vc13-era ruleset, RELEASED 2026-10-04 to calldad-508d7 (per head commit c9fa31d; deployed == tree UNVERIFIED — see audit B-05) — chat, photos (manifest + chunks), consents, revocations and the negotiationRound guards claimed live. Deployed-but-UNWITNESSED: no phone has run a single chat write, photo transfer, consent grant or ICE restart against them."
   },
 
-  "devices": ["Moto G 2025 (parent, truth)", "BLU View 5 (child)"],
+  "devices": ["Moto G 2025 (parent, truth)", "Q8K tablet (child)"],
   "gates": [
     "tools/verify_project.py",
     ":app:testParentDebugUnitTest :app:testChildDebugUnitTest",
     ":app:lintParentDebug :app:lintChildDebug",
     "node --test functions/*.test.js",
-    "tools/rules-test (Firestore emulator, 44/44 — needs the Studio JBR on PATH)",
+    "tools/rules-test (Firestore emulator, 49/49 — needs the Studio JBR on PATH)",
     "human device proof (never claimed by the agent lane)"
   ],
   "gates_note": "the flavored task names are the only real ones — testDebugUnitTest and lintDebug do not exist. Run them through the `gate` tool."

@@ -18,7 +18,7 @@ the Q8K is on USB and plugging it in can drop a USB sibling off the list.
 
 ## 1. Resolve the fingerprint (read source, do not build)
 Read `app/build.gradle.kts` for `versionCode` and `versionName`. Report them, e.g.
-`versionCode 12 / versionName 0.3.2`, and the two flavor ids `0.3.2-parent` and `0.3.2-child`.
+`versionCode 13 / versionName 0.3.3`, and the two flavor ids `0.3.3-parent` and `0.3.3-child`.
 Never quote a version from memory or from a doc — read the file every time. **Note the
 header comment on line 2 of that file has been wrong before; read the `versionCode =`
 assignment, not the header.**
@@ -45,7 +45,7 @@ C:\android\sdk\platform-tools\adb.exe -s <CHILD_SERIAL>  install -r .\app\build\
 The agent's own verification is `dumpsys` via the `device-evidence` tool.)
 
 PARENT = Moto G 2025 (ask the operator for its serial; it is a wireless ADB
-pairing and will drop). CHILD = BLU View 5 (ask the operator for its serial).
+pairing and will drop). CHILD = Q8K tablet (ask the operator for its serial).
 
 Device serials are deliberately NOT written into this repo, and `tools/verify_project.py`
 now FAILS the gate if one appears in a tracked file (RULES §1.5a). Read them from
