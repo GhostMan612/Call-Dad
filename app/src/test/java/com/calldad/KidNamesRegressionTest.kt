@@ -127,17 +127,13 @@ class KidNamesRegressionTest {
     @Test
     fun everySiteThatNamesThePeerUsesTheSameMapping() {
         val sites = mapOf(
-            "CallViewModel.peerDisplayName" to callVm.substringAfter("private fun peerDisplayName")
-                .substringBefore("private fun callerDisplayName"),
-            "ChatScreen header" to chatScreen.substringAfter("peerName = stringResource(")
-                .substringBefore("),"),
-            "PttScreen hint" to pttUi.substringAfter("val peerName = stringResource(")
-                .substringBefore("val hintLabel"),
+            "CallViewModel.peerDisplayName" to SourceSlices.slice(callVm, "private fun peerDisplayName", "private fun callerDisplayName"),
+            "ChatScreen header" to SourceSlices.slice(chatScreen, "peerName = stringResource(", "),"),
+            "PttScreen hint" to SourceSlices.slice(pttUi, "val peerName = stringResource(", "val hintLabel"),
             // Widened past the first ")", which lands inside stringResource(...) and
             // would slice away the mapping entirely -- an earlier version of this
             // assertion passed on a banner that had no name in it at all.
-            "AppNavigation PTT banner" to nav.substringAfter("R.string.ptt_receiving_banner")
-                .substringBefore("style = MaterialTheme.typography.headlineSmall")
+            "AppNavigation PTT banner" to SourceSlices.slice(nav, "R.string.ptt_receiving_banner", "style = MaterialTheme.typography.headlineSmall")
         )
         sites.forEach { (where, body) ->
             val code = body.withoutComments()
@@ -173,7 +169,7 @@ class KidNamesRegressionTest {
         )
         assertFalse(
             "and it must not re-open a second APP_THEME branch",
-            callVm.substringAfter("private fun callerDisplayName()")
+            SourceSlices.after(callVm, "private fun callerDisplayName()")
                 .contains("APP_THEME")
         )
     }
@@ -186,8 +182,7 @@ class KidNamesRegressionTest {
      */
     @Test
     fun theGameNamesTheActualLoserOnBothDevices() {
-        val win = game.substringAfter("function winText(winner)")
-            .substringBefore("function turnText")
+        val win = SourceSlices.slice(game, "function winText(winner)", "function turnText")
         assertTrue(
             "the loser's label must depend on the role. It was hardcoded to " +
                 "'Dad wins!', which is only ever true on the CHILD's phone, so the " +
@@ -212,9 +207,8 @@ class KidNamesRegressionTest {
     @Test
     fun theWalkieTalkieDoesNotHardcodeAPeerName() {
         // The slice must INCLUDE the peerName val, which sits above hintLabel.
-        val region = pttUi.substringAfter("val peerName = stringResource(")
-            .substringBefore("val context = LocalContext.current")
-        val hint = region.substringAfter("val hintLabel = when {")
+        val region = SourceSlices.slice(pttUi, "val peerName = stringResource(", "val context = LocalContext.current")
+        val hint = SourceSlices.after(region, "val hintLabel = when {")
         assertTrue(
             "the just-sent hint must interpolate a peer name resource",
             hint.contains("will hear it right away") &&

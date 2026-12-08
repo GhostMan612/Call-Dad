@@ -66,7 +66,7 @@ class IceRestartTest {
 
     /** The body of a function, anchored on its declaration, comments removed. */
     private fun body(src: String, signature: String): String =
-        codeOnly(src.substringAfter(signature).substringBefore("\n    }"))
+        codeOnly(SourceSlices.slice(src, signature, "\n    }"))
 
     // ---- failure 1: the restart must not start a new generation ----
 
@@ -274,7 +274,7 @@ class IceRestartTest {
         // The one-line version of the same bug: a single unguarded call site
         // reached only the callee.
         val branch = codeOnly(
-            vm.substringAfter("private fun onSameGeneration(").substringBefore("\n    }")
+            SourceSlices.slice(vm, "private fun onSameGeneration(", "\n    }")
         )
         assertTrue(
             "the connected path must dispatch to the caller's answer path",
@@ -375,7 +375,7 @@ class IceRestartTest {
         // snapshot as a restart must end the call, never answer the restart.
         // Getting this backwards would let a reconnect resurrect a dead call.
         val branch = codeOnly(
-            vm.substringAfter("private fun onSameGeneration(").substringBefore("\n    }")
+            SourceSlices.slice(vm, "private fun onSameGeneration(", "\n    }")
         )
         val endedAt = branch.indexOf("REMOTE_HANGUP")
         val restartAt = branch.indexOf("applyRenegotiationAnswer")
@@ -423,7 +423,7 @@ class IceRestartTest {
     @Test
     fun theUiDoesNotPromiseMoreThanTheCodeDelivers() {
         val lost = codeOnly(
-            screen.substringAfter("ConnectionHealth.LOST").substringBefore("}\n")
+            SourceSlices.slice(screen, "ConnectionHealth.LOST", "}\n")
         )
         assertTrue(
             "RECONNECTING is still unassigned, so it must not be the string the " +

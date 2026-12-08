@@ -45,7 +45,7 @@ class GenerationCheckedTeardownTest {
 
     @Test
     fun finishCallDetachedIsATransactionGuardedOnSeq() {
-        val body = signaling.substringAfter("fun finishCallDetached(").substringBefore("\n    }")
+        val body = SourceSlices.slice(signaling, "fun finishCallDetached(", "\n    }")
         assertTrue(
             "finishCallDetached must run in a transaction",
             body.contains("runTransaction")
@@ -84,9 +84,7 @@ class GenerationCheckedTeardownTest {
         // Was: a live call went straight to Idle and wrote nothing, so the peer
         // rang to its own no-answer timeout with no idea what happened, and any
         // in-flight startCall still wrote a teardown to the OLD room id.
-        val body = callViewModel
-            .substringAfter("private fun onPairChanged(")
-            .substringBefore("roomJob = viewModelScope.launch")
+        val body = SourceSlices.slice(callViewModel, "private fun onPairChanged(", "roomJob = viewModelScope.launch")
         assertTrue(
             "a live call must write ENDED for its generation before resetting",
             body.contains("finishCallDetached")
@@ -99,9 +97,7 @@ class GenerationCheckedTeardownTest {
         // addIceCandidate with no attempt check, so generation-n candidates
         // were arrayUnion-ed into generation n+1's freshly-reset arrays after
         // the peer's connection was already built.
-        val body = callViewModel
-            .substringAfter("private fun sendLocalCandidate(")
-            .substringBefore("\n    }")
+        val body = SourceSlices.slice(callViewModel, "private fun sendLocalCandidate(", "\n    }")
         assertTrue(
             "the attempt must be captured before suspending",
             body.contains("val myAttempt = attempt")

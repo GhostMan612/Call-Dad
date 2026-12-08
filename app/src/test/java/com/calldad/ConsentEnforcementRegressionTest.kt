@@ -86,8 +86,8 @@ class ConsentEnforcementRegressionTest {
     @Test
     fun bothCallDirectionsAreGated() {
         val vm = callVm()
-        val start = vm.substringAfter("fun startCall()").substringBefore("fun onReRing()")
-        val answer = vm.substringAfter("fun answerCall()").substringBefore("private fun newClient")
+        val start = SourceSlices.slice(vm, "fun startCall()", "fun onReRing()")
+        val answer = SourceSlices.slice(vm, "fun answerCall()", "private fun newClient")
         assertTrue(
             "startCall() must refuse without the CALL grant",
             start.contains("callAllowed()")
@@ -115,8 +115,7 @@ class ConsentEnforcementRegressionTest {
     @Test
     fun anIncomingRingIsRefusedBeforeThePhoneRings() {
         val vm = callVm()
-        val handle = vm.substringAfter("doc.status == \"RINGING\" && !mineAsCaller")
-            .substringBefore("startIncomingTimeout")
+        val handle = SourceSlices.slice(vm, "doc.status == \"RINGING\" && !mineAsCaller", "startIncomingTimeout")
         assertTrue(
             "the incoming branch must check the CALL grant. This is where the " +
                 "phone decides to start ringing, so this is the check that actually " +
@@ -157,8 +156,7 @@ class ConsentEnforcementRegressionTest {
     @Test
     fun revokingEndsAnInProgressCall() {
         val vm = callVm()
-        val onConsent = vm.substringAfter("private fun onConsentChanged(")
-            .substringBefore("private fun callAllowed()")
+        val onConsent = SourceSlices.slice(vm, "private fun onConsentChanged(", "private fun callAllowed()")
         assertTrue(
             "a withdrawn CALL grant must tear down a Ringing or Connected call",
             onConsent.contains("CallState.Ringing") && onConsent.contains("CallState.Connected")
@@ -183,8 +181,7 @@ class ConsentEnforcementRegressionTest {
     @Test
     fun theWalkieTalkieIsGatedOnBOTHDirections() {
         val vm = pttVm()
-        val onConsent = vm.substringAfter("private fun onConsentChanged(")
-            .substringBefore("private var pttAllowed")
+        val onConsent = SourceSlices.slice(vm, "private fun onConsentChanged(", "private var pttAllowed")
         assertTrue(
             "revocation must reach the ENGINE, not just the button — inbound clips " +
                 "play on any screen and would keep talking to a revoked child",
@@ -196,8 +193,7 @@ class ConsentEnforcementRegressionTest {
             "the engine needs an inbound gate setter",
             engine.contains("fun setInboundAllowed(allowed: Boolean)")
         )
-        val player = engine.substringAfter("private suspend fun runPlayer()")
-            .substringBefore("private suspend fun play(")
+        val player = SourceSlices.slice(engine, "private suspend fun runPlayer()", "private suspend fun play(")
         assertTrue(
             "the PLAYER must honour it. The listener is not enough: a clip that " +
                 "arrives while the grant is absent must WAIT rather than play, and " +
@@ -227,7 +223,7 @@ class ConsentEnforcementRegressionTest {
                 "kill switch mid-clip must not leave the recording uploading",
             vm.contains("consent.decisionFor(ConsentScope.PTT).collect")
         )
-        val press = vm.substringAfter("fun onPress()").substringBefore("fun onRelease()")
+        val press = SourceSlices.slice(vm, "fun onPress()", "fun onRelease()")
         assertTrue(
             "onPress() must refuse without the PTT grant",
             press.contains("pttAllowed")
@@ -331,9 +327,14 @@ class ConsentEnforcementRegressionTest {
     @Test
     fun theServiceConfirmsLivenessFromTheServerBeforeRinging() {
         val svc = fgs("CallForegroundService.kt")
+        // M-15: BOTH positions are required. A bare `indexOf` returns -1 when
+        // the token is gone, and -1 < any ring position, so this passed with
+        // the liveness check DELETED.
+        val listenerAt = SourceSlices.requireIndex(svc, "addSnapshotListener")
+        val ringAt = SourceSlices.requireIndex(svc, "CallAudioManager.startRinging")
         assertTrue(
             "the liveness listener must be attached BEFORE startRinging, not after",
-            svc.indexOf("addSnapshotListener") < svc.indexOf("CallAudioManager.startRinging")
+            listenerAt < ringAt
         )
         assertTrue(
             "a cached snapshot must not be accepted as confirmation",
@@ -357,7 +358,7 @@ class ConsentEnforcementRegressionTest {
         val svc = fgs("CallForegroundService.kt")
         assertTrue(
             "the !promoted branch must post something the child can see",
-            svc.substringAfter("if (!promoted)").substringBefore("START_NOT_STICKY")
+            SourceSlices.slice(svc, "if (!promoted)", "START_NOT_STICKY")
                 .contains("postIncomingCallFallback")
         )
         val recv = fgs("CallMessagingService.kt")
@@ -378,7 +379,7 @@ class ConsentEnforcementRegressionTest {
     @Test
     fun aSupersededRingReleasesItsListener() {
         val svc = fgs("CallForegroundService.kt")
-        val start = svc.substringBefore("private suspend fun validateAndWatch")
+        val start = SourceSlices.before(svc, "private suspend fun validateAndWatch")
         assertTrue(
             "the previous listener must be removed in onStartCommand, on the main " +
                 "thread, BEFORE a new coroutine can race the assignment",
@@ -398,7 +399,7 @@ class ConsentEnforcementRegressionTest {
     @Test
     fun backIsConsumedAtHomeSoTheKidCannotReachTheLauncher() {
         val nav = navFile("AppNavigation.kt")
-        val handler = nav.substringAfter("BackHandler(").substringBefore("}")
+        val handler = SourceSlices.slice(nav, "BackHandler(", "}")
         assertTrue(
             "the app-wide BackHandler must be UNCONDITIONALLY enabled. Gating it on " +
                 "previousBackStackEntry disables it precisely at Home, which is where " +
@@ -439,7 +440,7 @@ class ConsentEnforcementRegressionTest {
                 "enum for exactly this",
             vm.contains("ConsentScope.VOICE")
         )
-        val press = vm.substringAfter("fun onTapToSpeak()").substringBefore("val r = ensureRecognizer()")
+        val press = SourceSlices.slice(vm, "fun onTapToSpeak()", "val r = ensureRecognizer()")
         assertTrue(
             "the mic press must refuse when the grant is absent",
             press.contains("voiceAllowed")
@@ -513,8 +514,7 @@ class ConsentEnforcementRegressionTest {
                 "IMPORTANCE_HIGH call channel",
             svc.contains("CHANNEL_RING_PENDING_CONSENT")
         )
-        val promote = svc.substringAfter("private fun promoteNotification(")
-            .substringBefore("private suspend fun finishDeniedRing")
+        val promote = SourceSlices.slice(svc, "private fun promoteNotification(", "private suspend fun finishDeniedRing")
         assertTrue(
             "the loud repost must reuse the SAME notification id, so it replaces " +
                 "the silent one instead of stacking a second notification the child " +
@@ -557,8 +557,7 @@ class ConsentEnforcementRegressionTest {
         assertTrue(
             "the raw poster must not be reachable from the push path without that " +
                 "gate — handleRing must never call it directly",
-            !recv.substringAfter("private fun handleRing")
-                .substringBefore("private suspend fun hasConsent")
+            !SourceSlices.slice(recv, "private fun handleRing", "private suspend fun hasConsent")
                 .contains("postIncomingCallFallback(ctx, callId, seq)\n")
         )
     }
@@ -573,8 +572,7 @@ class ConsentEnforcementRegressionTest {
     @Test
     fun theVoiceMessageNudgeIsGatedOnThePttScope() {
         val recv = fgs("CallMessagingService.kt")
-        val handler = recv.substringAfter("private fun handleClipWaiting")
-            .substringBefore("private fun postClipWaitingNotification")
+        val handler = SourceSlices.slice(recv, "private fun handleClipWaiting", "private fun postClipWaitingNotification")
         assertTrue(
             "the PTT nudge must ask about ConsentScope.PTT, not CALL. Gating a " +
                 "voice message on the calling permission would let a nudge through " +
@@ -742,8 +740,7 @@ class ConsentEnforcementRegressionTest {
         assertTrue(
             "and the LISTENER must honour it, not just the setter — a listener " +
                 "attached before revocation kept delivering into a hidden thread",
-            chatClient.substringAfter("private fun listen()")
-                .substringBefore("private fun stampDelivered")
+            SourceSlices.slice(chatClient, "private fun listen()", "private fun stampDelivered")
                 .contains("inboundAllowed")
         )
 
@@ -756,18 +753,18 @@ class ConsentEnforcementRegressionTest {
         assertTrue(
             "and onPair must honour it: the listener is attached THERE, so a gate " +
                 "living anywhere else would never be consulted",
-            photoClient.substringAfter("private fun onPair(").contains("inboundAllowed")
+            SourceSlices.after(photoClient, "private fun onPair(").contains("inboundAllowed")
         )
 
         val pttEngine = read("ptt/VoiceClipPttEngine.kt")
         assertTrue(
             "the PTT LISTENER must honour it too, for the same reason",
-            pttEngine.substringAfter("private fun listenForClips(").contains("inboundAllowed")
+            SourceSlices.after(pttEngine, "private fun listenForClips(").contains("inboundAllowed")
         )
         assertTrue(
             "and the PLAYER must wait rather than drop — dropping destroys a " +
                 "delivered message the sender was told was SENT",
-            pttEngine.substringAfter("private suspend fun runPlayer()").contains("inboundAllowed")
+            SourceSlices.after(pttEngine, "private suspend fun runPlayer()").contains("inboundAllowed")
         )
     }
 
@@ -789,15 +786,13 @@ class ConsentEnforcementRegressionTest {
         assertTrue(
             "ChatClient.send must re-check its own gate. The `scopes` argument is a " +
                 "stale snapshot, and the optimistic row makes that slip VISIBLE.",
-            read("chat/ChatClient.kt").substringAfter("suspend fun send(")
-                .substringBefore("return runCatching")
+            SourceSlices.slice(read("chat/ChatClient.kt"), "suspend fun send(", "return runCatching")
                 .contains("inboundAllowed")
         )
         assertTrue(
             "PhotoClient.send must re-check too — and here the failure would be silent, " +
                 "so a completed 800KB upload after revocation is the whole risk",
-            read("photos/PhotoClient.kt").substringAfter("suspend fun send(")
-                .substringBefore("return runCatching")
+            SourceSlices.slice(read("photos/PhotoClient.kt"), "suspend fun send(", "return runCatching")
                 .contains("inboundAllowed")
         )
     }
@@ -811,17 +806,13 @@ class ConsentEnforcementRegressionTest {
     fun revocationClearsAlreadyHeldContent() {
         assertTrue(
             "revoking TEXT must drop the messages already in memory",
-            read("chat/ChatClient.kt")
-                .substringAfter("fun setInboundAllowed(allowed: Boolean)")
-                .substringBefore("private fun listen()")
+            SourceSlices.slice(read("chat/ChatClient.kt"), "fun setInboundAllowed(allowed: Boolean)", "private fun listen()")
                 .contains("_messages.value = emptyList()")
         )
         assertTrue(
             "revoking PHOTO must drop the pictures already in memory — 24 decoded " +
                 "images is the tail of the same problem",
-            read("photos/PhotoClient.kt")
-                .substringAfter("fun setInboundAllowed(allowed: Boolean)")
-                .substringBefore("private fun onPair(")
+            SourceSlices.slice(read("photos/PhotoClient.kt"), "fun setInboundAllowed(allowed: Boolean)", "private fun onPair(")
                 .contains("_photos.value = emptyList()")
         )
     }
@@ -842,23 +833,24 @@ class ConsentEnforcementRegressionTest {
             "startTransmitting must check consent BEFORE the microphone. Checking " +
                 "after leaves a recorder running that nothing will stop cleanly — an " +
                 "open mic on a phone the child believes is switched off.",
-            engine.substringAfter("override suspend fun startTransmitting(")
-                .substringBefore("stopPlayer()")
+            SourceSlices.slice(engine, "override suspend fun startTransmitting(", "stopPlayer()")
                 .contains("inboundAllowed")
         )
+        // M-15: same trap as the liveness check above — bind the slice once
+        // and require BOTH tokens present, or a deleted consent check reads as
+        // "before the RECORD_AUDIO check" (-1 < anything).
+        val startTx = SourceSlices.after(engine, "override suspend fun startTransmitting(")
+        val consentAt = SourceSlices.requireIndex(startTx, "inboundAllowed")
+        val audioAt = SourceSlices.requireIndex(startTx, "RECORD_AUDIO")
         assertTrue(
             "and the shape must be right: the consent check has to come BEFORE the " +
                 "RECORD_AUDIO check, not merely exist somewhere in the function",
-            engine.substringAfter("override suspend fun startTransmitting(")
-                .indexOf("inboundAllowed") <
-                engine.substringAfter("override suspend fun startTransmitting(")
-                    .indexOf("RECORD_AUDIO")
+            consentAt < audioAt
         )
         assertTrue(
             "stopTransmitting must re-check too — it is a different coroutine from " +
                 "the press, and the recording is complete by then",
-            engine.substringAfter("override suspend fun stopTransmitting(")
-                .substringBefore("return runCatching")
+            SourceSlices.slice(engine, "override suspend fun stopTransmitting(", "return runCatching")
                 .contains("inboundAllowed")
         )
         assertTrue(
