@@ -97,7 +97,7 @@ so `assembleParentDebug` is the only thing that has ever caught that class, and
 - `tools/verify_project.py`: PASS (10 dirs + 102 files, includes the control-byte ban).
 - `:app:testParentDebugUnitTest :app:testChildDebugUnitTest`: **290 tests per flavor / 580 across both, 0 failures**.
 - `:app:lintParentDebug :app:lintChildDebug`: PASS, **0 errors** both flavors.
-- `node --test functions/*.test.js`: PASS, **13/13** (6 ring + 7 clip).
+- `node --test functions/*.test.js`: PASS, **17/17** (6 ring + 7 clip + 4 push).
 - **Firestore rules emulator: 44/44**, including the chat, photo, consent,
   kill-switch and `negotiationRound` stanzas. Run with `JAVA_HOME` pointed at the
   Studio JBR — the

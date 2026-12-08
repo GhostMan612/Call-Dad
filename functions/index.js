@@ -5,6 +5,13 @@ const { getMessaging } = require("firebase-admin/messaging");
 const { logger } = require("firebase-functions");
 const { ringTarget } = require("./ring");
 const { clipTarget } = require("./clip");
+const {
+  MAX_ATTEMPTS,
+  validToken,
+  classifyPushError,
+  retryDelayMs,
+  deadLetterEntry,
+} = require("./push");
 
 initializeApp();
 
@@ -52,8 +59,24 @@ exports.onPttClipWritten = onDocumentWritten(
 /**
  * Sends a data-only message to one device's own token
  * (users/{uid}.fcmToken). No broadcast topic: nobody else can subscribe and
- * learn when this family calls. A stale token is deleted rather than retried
- * forever, so one uninstalled phone cannot block the pair's wakeups.
+ * learn when this family calls.
+ *
+ * M-12: the retry is BOUNDED and the failure is VISIBLE. It used to rethrow
+ * every non-token error with no retry bound, no dead-letter and no token
+ * type check in code — a non-string token made send() throw
+ * `messaging/invalid-argument`, which is not a permanent token code, so it
+ * was retried as transient until whatever platform retry limit applies;
+ * the stale-token delete could itself throw NOT_FOUND (doc vanished between
+ * the get and the update) and that throw was rethrown too.
+ *
+ * Now: a malformed token is removed and the push is skipped (no send, no
+ * throw); a permanent token error deletes the token and returns; a
+ * transient error is retried at most MAX_ATTEMPTS times with backoff, and
+ * then written to `pushDeadLetters` — a ring that never landed is visible
+ * in Firestore, not only in logs. NOTHING here rethrows: the trigger's
+ * at-least-once redelivery still applies if the function itself crashes,
+ * but a handled failure no longer asks the platform to retry the whole
+ * invocation on top of the bounded retries inside it.
  */
 async function pushToCallee(calleeUid, type, extra) {
   const db = getFirestore();
@@ -62,6 +85,17 @@ async function pushToCallee(calleeUid, type, extra) {
   const token = user.exists ? user.get("fcmToken") : null;
   if (!token) {
     logger.info("Push skipped: no registered device");
+    return;
+  }
+  if (!validToken(token)) {
+    // A malformed token is a bad doc, not a device: remove it so the next
+    // ring does not throw the same invalid-argument again, and skip.
+    // The M-14 rules allowlist stops new ones being written; this clears
+    // any that already exist.
+    await userRef.update({ fcmToken: FieldValue.delete() }).catch((err) => {
+      logger.warn("Malformed device token could not be removed", err?.code || err);
+    });
+    logger.warn("Push skipped: malformed device token removed");
     return;
   }
 
@@ -80,29 +114,47 @@ async function pushToCallee(calleeUid, type, extra) {
   // collapse_key makes a retry replace the pending message for the same call
   // rather than stacking a second notification on the child's screen.
   const collapseKey = type === "incoming_call" ? extra.callId : undefined;
-  try {
-    await getMessaging().send({
-      token,
-      data: { type, ...extra },
-      android: { priority, ttl, ...(collapseKey ? { collapseKey } : {}) },
-    });
-    logger.info("Push sent: " + type);
-  } catch (err) {
-    const code = err?.errorInfo?.code || err?.code;
-    if (code === "messaging/registration-token-not-registered" ||
-        code === "messaging/invalid-registration-token") {
-      // The ONLY failure that is genuinely permanent. Deleting the token is
-      // correct here and only here.
-      await userRef.update({ fcmToken: FieldValue.delete() });
-      logger.info("Stale device token removed");
-    } else {
-      // Everything else — a quota blip, a transient 5xx, a partial outage — is
-      // RETRIED by re-throwing. This used to be swallowed, so the trigger's
-      // promise resolved, Firestore considered the event handled, and a ring was
-      // lost permanently with no dead-letter and no retry. A missed ring is a
-      // child whose parent tried to call them and nothing happened.
-      logger.error("Push failed, retrying", code);
-      throw err;
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+    try {
+      await getMessaging().send({
+        token,
+        data: { type, ...extra },
+        android: { priority, ttl, ...(collapseKey ? { collapseKey } : {}) },
+      });
+      logger.info("Push sent: " + type);
+      return;
+    } catch (err) {
+      const code = err?.errorInfo?.code || err?.code;
+      if (classifyPushError(code) === "permanent") {
+        // The ONLY failure that is genuinely permanent. Deleting the token
+        // is correct here and only here. Guarded: the doc may have vanished
+        // between the get and the update, and a NOT_FOUND there must not
+        // turn a handled stale token into a thrown error.
+        await userRef.update({ fcmToken: FieldValue.delete() }).catch((updateErr) => {
+          logger.warn("Stale device token could not be removed", updateErr?.code || updateErr);
+        });
+        logger.info("Stale device token removed");
+        return;
+      }
+      // Transient: retry inside the bound, then dead-letter. This used to
+      // be a bare rethrow, so the trigger's promise resolved as a failure
+      // and the platform retried the whole invocation with no limit and
+      // no record of the ring that never landed.
+      if (attempt < MAX_ATTEMPTS) {
+        logger.warn("Push failed, retrying", code);
+        await new Promise((resolve) => setTimeout(resolve, retryDelayMs(attempt)));
+        continue;
+      }
+      logger.error("Push failed after all attempts; dead-lettering", code);
+      await db.collection("pushDeadLetters").add(
+        deadLetterEntry(
+          { calleeUid, type, extra, code, attempts: MAX_ATTEMPTS },
+          Date.now()
+        )
+      ).catch((dlErr) => {
+        logger.error("Push dead-letter write failed", dlErr?.code || dlErr);
+      });
+      return;
     }
   }
 }
