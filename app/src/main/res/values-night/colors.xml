@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Night variant of the splash colours. The Compose theme already has a
+     dark scheme (DarkColors, background #121212 in ui/theme/Theme.kt), so the
+     launch layer matches it instead of flashing warm cream at night.
+<resources>
+    <color name="splash_background">#121212</color>
+    <color name="call_green">#2E7D32</color>
+</resources>

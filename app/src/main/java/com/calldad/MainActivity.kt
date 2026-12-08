@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.calldad.fcm.AppVisibility
@@ -49,7 +50,10 @@ import kotlinx.coroutines.withContext
  *
  * Deliberate omissions:
  *  - No dynamic colour  -> a 6-year-old needs a stable, predictable colour language.
- *  - No splash / onboarding -> fewer taps between launch and "Call Dad".
+ *  - No onboarding -> fewer taps between launch and "Call Dad".
+ *    (Splash: Glenn 7 Dec 2026 — a transient SYSTEM splash (launch theme +
+ *    SplashScreen API) is now shown, but it adds no tap and no extra screen;
+ *    it dismisses when the first frame draws. See docs/splash-screen-spec.md.)
  */
 class MainActivity : ComponentActivity() {
 
@@ -113,6 +117,10 @@ class MainActivity : ComponentActivity() {
     private var incomingCallRequest by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // SplashScreen API: install before super.onCreate so the starting
+        // theme shows from the first frame. No setKeepOnScreenCondition is
+        // set — the splash can never hang; it dismisses at first draw.
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         // K21, operator-found: while a call rang, the app kept drawing over the
         // lock screen and the grown-up could not get past it to unlock their own

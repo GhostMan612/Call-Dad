@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Green disc behind the call glyph on the splash. CallGreen #2E7D32 is
+     "green = Dad" in the feature-identity palette (ui/theme/Color.kt) —
+     the child already knows green means call Dad. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <solid android:color="@color/call_green" />
+</shape>

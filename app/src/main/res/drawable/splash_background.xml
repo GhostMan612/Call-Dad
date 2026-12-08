@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Cold-start background (API 26-30 via windowBackground, and the pre-draw
+     window on API 31+). Warm cream, never white/black. CallGreen disc +
+     white call glyph, derived from existing assets only: ic_call.xml path
+     data and CallGreen from ui/theme/Color.kt. No logo was invented.
+     Layer-list item width/height needs API 23+; minSdk is 26. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/splash_background" />
+    <item
+        android:width="96dp"
+        android:height="96dp"
+        android:drawable="@drawable/splash_disc"
+        android:gravity="center" />
+    <item
+        android:width="48dp"
+        android:height="48dp"
+        android:drawable="@drawable/ic_call"
+        android:gravity="center" />
+</layer-list>

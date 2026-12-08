@@ -4,4 +4,15 @@
     <style name="Theme.CallDad" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/warm_cream</item>
     </style>
+    <!-- SplashScreen starting theme (Glenn 7 Dec 2026, HuntingDog P6 template).
+         windowSplashScreenAnimatedIcon is the EXISTING ic_call glyph (white);
+         the green disc behind it is windowSplashScreenIconBackgroundColor.
+         No logo was invented — see docs/splash-screen-spec.md. -->
+    <style name="Theme.CallDad.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_call</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/call_green</item>
+        <item name="windowSplashScreenAnimationDuration">1000</item>
+        <item name="postSplashScreenTheme">@style/Theme.CallDad</item>
+    </style>
 </resources>

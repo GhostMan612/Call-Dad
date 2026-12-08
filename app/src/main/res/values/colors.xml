@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="warm_cream">#FDF7F0</color>
+    <color name="splash_background">#FDF7F0</color>
+    <color name="call_green">#2E7D32</color>
 </resources>
