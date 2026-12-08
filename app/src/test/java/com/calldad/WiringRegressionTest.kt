@@ -37,96 +37,21 @@ class WiringRegressionTest {
     private fun chatVm() = read("ui/screens/ChatViewModel.kt")
     private fun photoVm() = read("ui/screens/PhotoViewModel.kt")
     private fun consentStore() = read("consent/ConsentStore.kt")
+    private fun helperVm() = read("ui/screens/HelperViewModel.kt")
+    private fun helperScreen() = read("ui/screens/HelperScreen.kt")
     private fun consentScreen() = read("ui/screens/ConsentScreen.kt")
     private fun chatClient() = read("chat/ChatClient.kt")
     private fun photoClient() = read("photos/PhotoClient.kt")
 
     /**
- * The body of the function whose declaration starts with [signature], with
-     * COMMENTS STRIPPED.
-     *
-     * Brace-matched, so it cannot drift when an unrelated member is added or
-     * reordered above it. Comments removed, so a KDoc that names the forbidden
-     * construct in order to explain its absence is not read as its presence.
-     *
-     * Every "does this function still do the forbidden thing" assertion in this
-     * file used `substringAfter(sig).substringBefore(otherMarker)`, and that is a
-     * trap twice over:
-     *
-     *  1. **`substringBefore` returns the ENTIRE remaining source when its
-     *     delimiter is absent.** Moving the second marker silently widened the
-     *     slice to the whole file.
-     *  2. The forbidden token was then found *inside a comment* explaining why it
-     *     must not appear — so `markVisibleAsRead()` and `BitmapFactory
-     *     .decodeByteArray` were both reported as violations of code that
-     *     correctly contained neither.
-     *
-     * Together those made two real regression checks into tests that could only
-     * fail, and both had been failing silently behind a green gate. A slice is
-     * only meaningful if you know where it ends (count braces) and you are
-     * reading CODE (strip comments).
+     * The body of the function whose declaration starts with [signature], with
+     * COMMENTS STRIPPED. Moved to [SourceSlices.functionBody] (audit M-15) —
+     * brace-matched and comment-stripped, so a slice cannot drift when an
+     * unrelated member is added above it, and a KDoc naming the forbidden
+     * construct is not read as its presence. See that file for the trap.
      */
-    private fun functionBody(source: String, signature: String): String {
-        val start = source.indexOf(signature)
-        require(start >= 0) {
-            "no function starting with '$signature' — this test is now vacuous and " +
-                "must be updated, not deleted"
-        }
-        // An EXPRESSION body (`fun f(): T = expr`) has no brace of its own, and
-        // the first `{` after it belongs to something inside the expression — a
-        // `filterNot { ... }` lambda, say. Brace-matching from there returns the
-        // lambda and nothing else, which silently makes the slice useless.
-        //
-        // `prepend` is exactly that shape, so this is not hypothetical. Detect a
-        // top-level `=` between the signature and the first `{` (paren-depth 0, so
-        // a default-argument `=` does not count) and slice to the next member
-        // declaration instead.
-        val eq = topLevelAssignmentAfter(source, start)
-        if (eq >= 0) {
-            val end = Regex("""(?m)^\s{4}(?:private|internal|public|override|fun|val|var|@)""")
-                .find(source, eq)?.range?.first ?: source.length
-            return stripComments(source.substring(eq, end))
-        }
-
-        val open = source.indexOf('{', start)
-        require(open >= 0) { "'$signature' has no body" }
-        var depth = 0
-        var i = open
-        while (i < source.length) {
-            when (source[i]) {
-                '{' -> depth++
-                '}' -> {
-                    depth--
-                    if (depth == 0) {
-                        return stripComments(source.substring(open + 1, i))
-                    }
-                }
-            }
-            i++
-        }
-        throw AssertionError("unbalanced braces after '$signature'")
-    }
-
-    /** Index of a `=` at paren depth 0 in [source] after [from], or -1. */
-    private fun topLevelAssignmentAfter(source: String, from: Int): Int {
-        var depth = 0
-        var i = from
-        while (i < source.length) {
-            when (source[i]) {
-                '(' -> depth++
-                ')' -> depth--
-                '=' -> if (depth == 0) return i
-                '{', '\n' -> if (source[i] == '{') return -1 // block body, not an expression
-            }
-            i++
-        }
-        return -1
-    }
-
-    /** Comments out of a source slice. `//` first, so `//` inside `/* */` is safe. */
-    private fun stripComments(src: String): String =
-        src.replace(Regex("""(?m)//.*$"""), " ")
-            .replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), " ")
+    private fun functionBody(source: String, signature: String): String =
+        SourceSlices.functionBody(source, signature)
 
     /**
      * Every `ConsentScope` the chat screen and send path depend on must be
@@ -216,9 +141,7 @@ class WiringRegressionTest {
      */
     @Test
     fun theChatListenerWindowIsTheNewestMessages() {
-        val body = chatClient()
-            .substringAfter("private fun listen()")
-            .substringBefore("private fun stampDelivered")
+        val body = SourceSlices.slice(chatClient(), "private fun listen()", "private fun stampDelivered")
         assertTrue(
             "the listener must query DESCENDING so its window is the newest messages",
             Regex("""orderBy\("createdAt",\s*Query\.Direction\.DESCENDING\)""")
@@ -294,7 +217,7 @@ class WiringRegressionTest {
     @Test
     fun theSendBitmapIsRecycledInAFinally() {
         val vm = photoVm()
-        val send = vm.substringAfter("fun send(bitmap: Bitmap)").substringBefore("fun clearProblem()")
+        val send = SourceSlices.slice(vm, "fun send(bitmap: Bitmap)", "fun clearProblem()")
         assertTrue(
             "the source bitmap must be recycled in a finally, after client.send " +
                 "resolves",
@@ -324,6 +247,70 @@ class WiringRegressionTest {
                 "every screen including an active call, so a parent would see \"Seen\" " +
                 "for a message the child never opened",
             onPair.contains("markVisibleAsRead()")
+        )
+    }
+
+    /**
+     * M-03: the Helper's consent gate must start with the view model, not
+     * with the screen. It used to start from a LaunchedEffect, whose scope is
+     * cancelled with the composition — so a Helper opened, left, and re-opened
+     * never re-started the gate and the mic obeyed a stale grant.
+     */
+    @Test
+    fun theHelperConsentGateStartsInInit() {
+        val vm = helperVm()
+        val initBody = SourceSlices.functionBody(vm, "init {")
+        assertTrue(
+            "HelperViewModel must start consent in init, on its own scope",
+            initBody.contains("consent.start(appContext, viewModelScope)")
+        )
+        assertFalse(
+            "HelperViewModel must not have a screen-called start() anymore",
+            vm.contains("fun start(context: Context")
+        )
+        assertTrue(
+            "the VOICE decision must still be collected in init",
+            initBody.contains("consent.decisionFor(ConsentScope.VOICE)")
+        )
+    }
+
+    @Test
+    fun consentStoreCanBeStopped() {
+        // ConsentStore had no stop(): the pair job lived in the CALLER's
+        // scope, so nothing could end the listeners. stop() must cancel the
+        // retained pair job and reset the derived state to denied-empty.
+        val store = consentStore()
+        assertTrue("ConsentStore must have a stop()", store.contains("fun stop()"))
+        val stopBody = SourceSlices.functionBody(store, "fun stop()")
+        assertTrue(
+            "stop() must cancel the pair-collection job",
+            stopBody.contains("pairJob?.cancel()")
+        )
+        assertTrue(
+            "stop() must reset the derived state (the null-pair reset)",
+            stopBody.contains("reset()")
+        )
+    }
+
+    @Test
+    fun leavingTheHelperScreenClosesTheGate() {
+        // The view model is activity-scoped, so onCleared() fires far too
+        // late. The screen must close the gate on dispose, and must not
+        // start it from a LaunchedEffect anymore.
+        val screen = helperScreen()
+        assertFalse(
+            "HelperScreen must not start the view model from a LaunchedEffect",
+            screen.contains("viewModel.start(")
+        )
+        assertTrue(
+            "HelperScreen must call onScreenExit() when it is disposed",
+            screen.contains("viewModel.onScreenExit()")
+        )
+        val vm = helperVm()
+        val cleared = SourceSlices.functionBody(vm, "override fun onCleared()")
+        assertTrue(
+            "onCleared() must still stop the consent store as final cleanup",
+            cleared.contains("consent.stop()")
         )
     }
 }

@@ -44,7 +44,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
@@ -80,16 +79,10 @@ fun HelperScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    // The consent gate starts with the view model, which is activity-scoped, so
-    // a revocation is observed from every screen rather than only this one.
-    // `this` is the LaunchedEffect's own CoroutineScope, cancelled with the
-    // composition — the consent listener lives exactly as long as this screen.
-    LaunchedEffect(viewModel) {
-        // `context` is a Context, not necessarily the Application; consent only
-        // needs a Context for DataStore/Firebase.
-        viewModel.start(context, this@LaunchedEffect)
-    }
-
+    // M-03: the consent gate starts in the view model's init, on its own scope.
+    // It used to start here in a LaunchedEffect, whose scope is cancelled with
+    // the composition — so a Helper opened, left, and re-opened never
+    // re-started the gate and the mic obeyed a stale grant.
     // The microphone permission is asked FOR ON ENTRY, before the child has touched
     // anything. It used to fire in `LaunchedEffect(Unit)`, so a six-year-old who
     // opened the tile was immediately presented with an OS permission dialog
@@ -132,6 +125,9 @@ fun HelperScreen(
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
             viewModel.stopAll()
+            // M-03: close the consent gate with the screen. The view model is
+            // activity-scoped, so onCleared() fires far too late to do this.
+            viewModel.onScreenExit()
         }
     }
 

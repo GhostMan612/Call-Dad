@@ -15,6 +15,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -67,6 +68,10 @@ class ConsentStore(
     private var grantReg: ListenerRegistration? = null
     private var revokeReg: ListenerRegistration? = null
     private var authoredReg: ListenerRegistration? = null
+    // M-03: the pair-collection job start() launches, retained so stop() can
+    // cancel it. Without this the store had no stop at all: the job lived in
+    // the CALLER's scope, and nothing could end the listeners.
+    private var pairJob: Job? = null
     private var observed: String? = null
     private var ownUid: String? = null
     private var peerUid: String? = null
@@ -130,28 +135,47 @@ class ConsentStore(
      */
     fun start(context: Context, scope: CoroutineScope) {
         val app = context.applicationContext
-        scope.launch {
+        pairJob?.cancel()
+        pairJob = scope.launch {
             FamilySession.pair(app).collect { pair -> onPair(pair, scope) }
         }
     }
 
+    /**
+     * M-03: stop everything start() started. Cancels the pair-collection job,
+     * removes the three Firestore listeners, and resets the derived state to
+     * denied-empty — the same reset a null pair produces — so a stopped store
+     * cannot keep reporting a stale grant. Idempotent: stopping a store that
+     * never started is a no-op.
+     */
+    fun stop() {
+        pairJob?.cancel()
+        pairJob = null
+        reset()
+    }
+
+    /** The null-pair reset, shared by onPair(null) and stop(). */
+    private fun reset() {
+        grantReg?.remove()
+        revokeReg?.remove()
+        authoredReg?.remove()
+        grantReg = null
+        revokeReg = null
+        authoredReg = null
+        observed = null
+        ownUid = null
+        peerUid = null
+        grants = emptyList()
+        revocations = emptyList()
+        authoredGrants = emptyList()
+        isGrantor = false
+        _scopes.value = emptySet()
+        _decision.value = ConsentDecision.Denied(ConsentDenial.NO_CERT)
+    }
+
     private fun onPair(pair: FamilyPair?, scope: CoroutineScope) {
         if (pair == null) {
-            grantReg?.remove()
-            revokeReg?.remove()
-            authoredReg?.remove()
-            grantReg = null
-            revokeReg = null
-            authoredReg = null
-            observed = null
-            ownUid = null
-            peerUid = null
-            grants = emptyList()
-            revocations = emptyList()
-            authoredGrants = emptyList()
-            isGrantor = false
-            _scopes.value = emptySet()
-            _decision.value = ConsentDecision.Denied(ConsentDenial.NO_CERT)
+            reset()
             return
         }
         ownUid = pair.ownUid
