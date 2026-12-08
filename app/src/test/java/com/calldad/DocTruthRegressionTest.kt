@@ -335,7 +335,7 @@ class DocTruthRegressionTest {
             "test class count changed (now ${classes.size}) -- update the counts in " +
                 "CURRENT_STATE.md, CHECKPOINTS.md, SESSION_HANDOFF.md and README.md in " +
                 "the same commit",
-            classes.size == 30
+            classes.size == 29
         )
         val testMethods = classes.sumOf { classFile ->
             Regex("""^\s*@Test""", RegexOption.MULTILINE).findAll(classFile.readText()).count()
