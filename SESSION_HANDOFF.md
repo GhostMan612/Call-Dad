@@ -63,7 +63,7 @@ and a stale BLU room will simply never connect.
 
 Gates, re-run against the audit tree: verify PASS · unit **580 tests (290 per
 flavor) / 0 failures** both flavors · lint **0 errors** both flavors ·
-functions **13/13** (both files) · **rules emulator 49/49** · `prove_gates_bite`
+functions **13/13** (both files) · **rules emulator 50/50** · `prove_gates_bite`
 green → red → green (it proves a non-compiling tree fails the gate, and that the
 file is restored byte-for-byte) · **0 Kotlin warnings** · clean assemble
 **77/77 tasks executed, 0 from cache**.

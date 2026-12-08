@@ -255,6 +255,21 @@ test("ptt: no spoofed sender, no oversized clip, no extra fields, no edits", asy
   await assertFails(updateDoc(ref, { durationMs: 1 }));
 });
 
+// ---- PTT durationMs range (audit m-13) ----
+//
+// durationMs used to be `is int` only, so a negative or multi-hour duration
+// was a well-formed clip by the rules. clip.js rejects <= 0 for the *push*,
+// but the document itself persisted. The client caps clips at 15 s
+// (VoiceClipPttEngine.MAX_CLIP_MS = 15_000).
+test("ptt: durationMs must be within 1..15000 ms", async () => {
+  const kidClips = collection(db(KID), "calls", ROOM, "ptt");
+  await assertFails(addDoc(kidClips, { ...clip(KID), durationMs: 0 }));
+  await assertFails(addDoc(kidClips, { ...clip(KID), durationMs: -500 }));
+  await assertFails(addDoc(kidClips, { ...clip(KID), durationMs: 15001 }));
+  await assertFails(addDoc(kidClips, { ...clip(KID), durationMs: 3600000 }));
+  await assertSucceeds(addDoc(kidClips, { ...clip(KID), durationMs: 15000 }));
+});
+
 // ---------------------------------------------------------------- chat (BP-03)
 
 const msg = (from, body) => ({ from, body, createdAt: serverTimestamp() });
