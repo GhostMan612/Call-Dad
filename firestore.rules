@@ -4,9 +4,36 @@ service cloud.firestore {
 
     // Users: owner-only. Holds this device's FCM token; the Cloud
     // Function reads it with admin rights to ring exactly the callee.
+    //
+    // M-14: the field set is pinned. It used to be a bare owner-only
+    // `allow read, write`: any owner could store arbitrary data, a
+    // non-string token, or delete the doc. A non-string `fcmToken` fed
+    // M-12 (the Cloud Function's `send()` threw `invalid-argument`, which
+    // is not a permanent token code, so it was retried as transient), and
+    // a deleted doc made `pushToCallee` silently skip every ring. The only
+    // writer is `PushTokenRegistrar`, which writes exactly `fcmToken` +
+    // `updatedAt` (server timestamp), so the allowlist admits every real
+    // write and nothing else. Delete is denied: a token is removed by the
+    // server-side stale-token path, never by the client.
     match /users/{userId} {
-      allow read, write: if request.auth != null
-                         && request.auth.uid == userId;
+      allow get: if request.auth != null
+                 && request.auth.uid == userId;
+
+      // List: denied. A collection query must be provably safe for every
+      // doc, and `uid == userId` cannot be.
+      allow list: if false;
+
+      allow create, update: if request.auth != null
+                         && request.auth.uid == userId
+                         && request.resource.data.keys().hasOnly(
+                              ['fcmToken', 'updatedAt'])
+                         && request.resource.data.fcmToken is string
+                         && request.resource.data.fcmToken.size() > 0
+                         && request.resource.data.fcmToken.size() <= 4096
+                         && (!request.resource.data.keys().hasAny(['updatedAt'])
+                             || request.resource.data.updatedAt == request.time);
+
+      allow delete: if false;
     }
 
     // Calls: one room per paired couple (ADR-015). The doc id IS the two
