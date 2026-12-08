@@ -100,6 +100,62 @@ test("seq can never go backwards", async () => {
   await assertFails(updateDoc(doc(db(DAD), "calls", ROOM), { seq: 4 }));
 });
 
+// ---- room field allowlist + per-side writer binding (audit m-15) ----
+//
+// Unlike ptt/chat/photos/consents, the room doc rules never called hasOnly:
+// offer, answer, candidates and updatedAt were unvalidated in type and size,
+// and either member could overwrite either side's SDP/ICE within a
+// generation. Each side consumes the OTHER's SDP, so a modified member client
+// could forge the SDP/ICE the peer consumes. Defence-in-depth: it needs an
+// already-compromised member device, and the room doc is capped at 1 MB.
+test("calls: an extra field on the room is refused", async () => {
+  await assertFails(setDoc(doc(db(KID), "calls", ROOM), { ...ringing(KID, DAD, 1), surprise: 1 }));
+});
+
+test("calls: the caller cannot overwrite the callee's answer", async () => {
+  await seed(ringing(KID, DAD, 1));
+  await assertFails(updateDoc(doc(db(KID), "calls", ROOM), {
+    answer: { type: "ANSWER", sdp: "v=0-forged" },
+  }));
+});
+
+test("calls: the callee cannot overwrite the caller's offer", async () => {
+  await seed(ringing(KID, DAD, 1));
+  await assertFails(updateDoc(doc(db(DAD), "calls", ROOM), {
+    offer: { type: "OFFER", sdp: "v=0-forged" },
+  }));
+});
+
+test("calls: the caller cannot append to the callee's ICE array", async () => {
+  await seed(ringing(KID, DAD, 1));
+  await assertFails(updateDoc(doc(db(KID), "calls", ROOM), {
+    calleeCandidates: [{ sdpMid: "0", sdpMLineIndex: 0, sdpCandidate: "candidate:1" }],
+  }));
+  await assertSucceeds(updateDoc(doc(db(KID), "calls", ROOM), {
+    callerCandidates: [{ sdpMid: "0", sdpMLineIndex: 0, sdpCandidate: "candidate:1" }],
+  }));
+});
+
+test("calls: ICE candidate arrays are bounded at 64 entries per side", async () => {
+  await seed(ringing(KID, DAD, 1));
+  const many = Array.from({ length: 65 }, (_, i) => ({
+    sdpMid: "0", sdpMLineIndex: 0, sdpCandidate: `candidate:${i}`,
+  }));
+  await assertFails(updateDoc(doc(db(KID), "calls", ROOM), { callerCandidates: many }));
+  await assertSucceeds(updateDoc(doc(db(KID), "calls", ROOM), {
+    callerCandidates: many.slice(0, 64),
+  }));
+});
+
+test("calls: SDP type must match the field it sits in", async () => {
+  await assertFails(setDoc(doc(db(KID), "calls", ROOM), {
+    ...ringing(KID, DAD, 1), offer: { type: "ANSWER", sdp: "v=0" },
+  }));
+  await assertFails(setDoc(doc(db(KID), "calls", ROOM), {
+    ...ringing(KID, DAD, 1), answer: { type: "OFFER", sdp: "v=0" },
+  }));
+});
+
 // ---- same-generation ICE-restart renegotiation (renegotiationRound) ----
 
 // The round is the wire contract that lets a reconnect COMPLETE rather than

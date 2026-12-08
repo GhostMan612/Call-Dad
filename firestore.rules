@@ -38,6 +38,74 @@ service cloud.firestore {
         return data.status in ['RINGING', 'CONNECTED', 'DECLINED', 'ENDED'];
       }
 
+      // m-15: the room field allowlist + per-side writer binding. Unlike
+      // ptt/chat/photos/consents, the room doc rules never called `hasOnly`:
+      // `offer`, `answer`, `callerCandidates`, `calleeCandidates`,
+      // `updatedAt` and `renegotiating` were unvalidated in type and size,
+      // and either member could overwrite either side's SDP/ICE at any time
+      // within a generation (the client writes its own side by convention
+      // only). Each side consumes the OTHER's SDP, so a modified member
+      // client could forge the SDP/ICE the peer's client consumes —
+      // attacker-chosen ICE candidates and DTLS fingerprint — redirecting
+      // the peer's media. Bounded defence-in-depth, not an open hole: it
+      // needs an already-compromised member device, and the room doc is
+      // capped at 1 MB by Firestore itself.
+      //
+      // The closed field set is exactly what SignalingClient writes
+      // (publishOffer / publishAnswer / publishRenegotiation /
+      // publishRenegotiationAnswer / addIceCandidate / finishCall).
+      // `negotiationRound` and `renegotiating` are optional: the first
+      // generation predates them. `answer` may be null or absent (a new
+      // generation clears it; a renegotiation deletes it).
+      function roomFieldsOk(data) {
+        return data.keys().hasOnly(
+                 ['status', 'seq', 'callerUid', 'calleeUid', 'offer',
+                  'answer', 'callerCandidates', 'calleeCandidates',
+                  'updatedAt', 'negotiationRound', 'renegotiating'])
+            && data.status is string
+            && data.seq is int
+            && data.callerUid is string
+            && data.calleeUid is string
+            && (data.offer == null
+                || (data.offer is map
+                    && data.offer.type == 'OFFER'
+                    && data.offer.sdp is string))
+            && (data.answer == null
+                || (data.answer is map
+                    && data.answer.type == 'ANSWER'
+                    && data.answer.sdp is string))
+            && data.callerCandidates is list
+            && data.callerCandidates.size() <= 64
+            && data.calleeCandidates is list
+            && data.calleeCandidates.size() <= 64
+            && data.updatedAt is timestamp
+            && (!data.keys().hasAny(['negotiationRound'])
+                || (data.negotiationRound is int
+                    && data.negotiationRound >= 0))
+            && (!data.keys().hasAny(['renegotiating'])
+                || data.renegotiating is bool);
+      }
+
+      // Per-side writer binding, same generation only. On a seq bump the
+      // generation clause already pins the writer to the caller, who
+      // resets both candidate arrays and clears the answer — so the
+      // binding applies only when seq is unchanged. Within a generation
+      // the caller owns the offer + callerCandidates and the callee owns
+      // the answer + calleeCandidates; `status`, `updatedAt`,
+      // `negotiationRound` and `renegotiating` are writable by either
+      // member (finishCall / renegotiation echo).
+      function sideWriteOk(oldData, newData) {
+        return newData.seq > oldData.seq
+            || ((!newData.diff(oldData).affectedKeys().hasAny(['offer'])
+                 || newData.callerUid == request.auth.uid)
+                && (!newData.diff(oldData).affectedKeys().hasAny(['callerCandidates'])
+                    || newData.callerUid == request.auth.uid)
+                && (!newData.diff(oldData).affectedKeys().hasAny(['answer'])
+                    || newData.calleeUid == request.auth.uid)
+                && (!newData.diff(oldData).affectedKeys().hasAny(['calleeCandidates'])
+                    || newData.calleeUid == request.auth.uid));
+      }
+
       allow get: if isMember();
 
       // List: denied. Clients address their one room by id.
@@ -48,7 +116,8 @@ service cloud.firestore {
                     && partiesValid(request.resource.data)
                     && request.resource.data.callerUid == request.auth.uid
                     && request.resource.data.status == 'RINGING'
-                    && request.resource.data.seq is int;
+                    && request.resource.data.seq is int
+                    && roomFieldsOk(request.resource.data);
 
       // Update: members only. A new generation (seq bump) must be a
       // RINGING offer by the writer; within a generation the parties are
@@ -62,6 +131,8 @@ service cloud.firestore {
       allow update: if isMember()
                     && partiesValid(request.resource.data)
                     && statusValid(request.resource.data)
+                    && roomFieldsOk(request.resource.data)
+                    && sideWriteOk(resource.data, request.resource.data)
                     && request.resource.data.seq is int
                     && request.resource.data.seq >= resource.data.seq
                     // ...and it RESETS when seq moves, because a new generation is
