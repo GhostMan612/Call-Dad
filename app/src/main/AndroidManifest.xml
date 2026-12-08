@@ -18,6 +18,10 @@
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <!-- B-03: the promotion ladder retries a SECURITY failure as
+         mediaPlayback, so that type must be declared too (a startForeground
+         with a type the manifest does not declare throws SecurityException). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
@@ -66,6 +70,6 @@
         <service
             android:name=".fcm.CallForegroundService"
             android:exported="false"
-            android:foregroundServiceType="phoneCall" />
+            android:foregroundServiceType="phoneCall|mediaPlayback" />
     </application>
 </manifest>

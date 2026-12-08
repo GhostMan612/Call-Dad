@@ -61,9 +61,10 @@ UID, so it generates a NEW uid and the pair room becomes a new
 **The operator must scan the QR from parent to child.** Until then nothing pairs,
 and a stale BLU room will simply never connect.
 
-Gates, re-run against the audit tree: verify PASS · unit **580 tests (290 per
-flavor) / 0 failures** both flavors · lint **0 errors** both flavors ·
+Gates, re-run against the audit tree: verify PASS · unit **602 tests (301 per
+flavor)** both flavors · lint **0 errors** both flavors ·
 functions **13/13** (both files) · **rules emulator 49/49** · `prove_gates_bite`
+(297 of the 301 per flavor ran green before this commit; the 4 new pass-3 tests are authored but UNRUN here — UNVERIFIED-BUILD, laptop gate owed, PR #37.)
 green → red → green (it proves a non-compiling tree fails the gate, and that the
 file is restored byte-for-byte) · **0 Kotlin warnings** · clean assemble
 **77/77 tasks executed, 0 from cache**.
