@@ -24,6 +24,7 @@ import com.calldad.data.signaling.CallNoLongerRingingException
 import com.calldad.data.signaling.CallRoom
 import com.calldad.data.signaling.IceCandidate
 import com.calldad.data.signaling.SignalingClient
+import com.calldad.data.signaling.SdpType
 import com.calldad.fcm.CallForegroundService
 import com.calldad.webrtc.ConnectionHealth
 import com.calldad.webrtc.WebRTCClient
@@ -454,7 +455,7 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
                 if (attempt != myAttempt) return@launch
 
                 val client = newClient()
-                if (!client.setRemoteDescription(offer)) {
+                if (!client.setRemoteDescription(offer, SdpType.OFFER)) {
                     throw IllegalStateException("Could not read the call. Try again.")
                 }
                 feedRemoteCandidates(doc)
@@ -786,7 +787,7 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
 
         appliedOfferRound = doc.negotiationRound
         viewModelScope.launch {
-            if (!client.setRemoteDescription(offer)) {
+            if (!client.setRemoteDescription(offer, SdpType.OFFER)) {
                 WebRtcLog.transition("Renegotiation: remote offer rejected")
                 // Un-apply so a later snapshot (or a fresh restart) can retry.
                 if (appliedOfferRound == doc.negotiationRound) {
@@ -841,7 +842,7 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
         restartInFlight = false
         WebRtcLog.transition("ICE restart answered (round ${doc.negotiationRound})")
         viewModelScope.launch {
-            if (!client.setRemoteDescription(answer)) {
+            if (!client.setRemoteDescription(answer, SdpType.ANSWER)) {
                 WebRtcLog.transition("ICE restart: answer rejected")
                 if (appliedAnswerRound == doc.negotiationRound) {
                     appliedAnswerRound = doc.negotiationRound - 1
@@ -856,7 +857,7 @@ class CallViewModel(application: Application) : AndroidViewModel(application) {
         if (answerAppliedSeq == doc.seq) return
         answerAppliedSeq = doc.seq
         viewModelScope.launch {
-            if (client.setRemoteDescription(answer) && rtc === client) {
+            if (client.setRemoteDescription(answer, SdpType.ANSWER) && rtc === client) {
                 lastDoc?.takeIf { it.seq == doc.seq }?.let { feedRemoteCandidates(it) }
                 val now = _state.value
                 if (now is CallState.Ringing && now.seq == doc.seq) goConnected(doc.seq)
