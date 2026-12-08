@@ -61,7 +61,7 @@ UID, so it generates a NEW uid and the pair room becomes a new
 **The operator must scan the QR from parent to child.** Until then nothing pairs,
 and a stale BLU room will simply never connect.
 
-Gates, re-run against the audit tree: verify PASS · unit **580 tests (290 per
+Gates, re-run against the audit tree: verify PASS · unit **592 tests (296 per
 flavor) / 0 failures** both flavors · lint **0 errors** both flavors ·
 functions **13/13** (both files) · **rules emulator 49/49** · `prove_gates_bite`
 green → red → green (it proves a non-compiling tree fails the gate, and that the

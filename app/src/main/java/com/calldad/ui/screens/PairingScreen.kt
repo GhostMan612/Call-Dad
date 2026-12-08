@@ -29,6 +29,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +71,12 @@ fun PairingScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val resetTrigger by viewModel.resetTrigger.collectAsStateWithLifecycle()
+    val hasPeer by viewModel.hasPeer.collectAsStateWithLifecycle()
+
+    // Two-tap confirm for forgetting the pairing: a single giant button is
+    // too easy to hit by accident on a screen a child watches over a
+    // grown-up's shoulder. The screen itself sits behind ParentGate.
+    var confirmUnpair by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         viewModel.navigationEvent.collect {
@@ -151,6 +158,41 @@ fun PairingScreen(
                             .size(240.dp)
                             .clip(RoundedCornerShape(16.dp))
                     )
+                    // M-05: the unpair path. Offered only when a peer is
+                    // actually stored; forgetting ends any live room, clears
+                    // the peer store, and restarts pairing with a fresh QR.
+                    if (hasPeer) {
+                        Spacer(Modifier.height(24.dp))
+                        GiantButton(
+                            label = if (confirmUnpair) {
+                                "Tap again to forget this pairing"
+                            } else {
+                                "Forget this pairing"
+                            },
+                            icon = Icons.Filled.Delete,
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = Color.White,
+                            minHeight = 96.dp,
+                            onClick = {
+                                if (confirmUnpair) {
+                                    confirmUnpair = false
+                                    viewModel.forgetPairing()
+                                } else {
+                                    confirmUnpair = true
+                                }
+                            }
+                        )
+                        if (confirmUnpair) {
+                            Spacer(Modifier.height(12.dp))
+                            Text(
+                                text = "This forgets the paired phone. " +
+                                    "You will need to pair again from the start.",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = Color.White.copy(alpha = 0.8f),
+                                textAlign = TextAlign.Center
+                            )
+                        }
+                    }
                 }
 
                 is PairingUiState.Waiting -> {

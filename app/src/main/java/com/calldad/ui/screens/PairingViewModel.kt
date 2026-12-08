@@ -10,6 +10,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.calldad.data.session.FamilySession
+import com.calldad.data.signaling.CallRoom
+import com.calldad.data.signaling.SignalingClient
 import com.calldad.pairing.ModuleAvailabilityCheck
 import com.calldad.pairing.PairingPayload
 import com.calldad.pairing.QrGenerator
@@ -31,11 +33,14 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -76,7 +81,15 @@ class PairingViewModel(application: Application) : AndroidViewModel(application)
     private val _navigationEvent = MutableSharedFlow<Unit>()
     val navigationEvent: SharedFlow<Unit> = _navigationEvent.asSharedFlow()
 
-    private val qrNonce: String = UUID.randomUUID().toString()
+    /**
+     * M-05: whether a peer is currently stored. The "Forget this pairing"
+     * action is offered only when there is a pairing to forget; an unpaired
+     * phone has nothing to unpair and the button must not be there to tap.
+     */
+    val hasPeer: StateFlow<Boolean> = store.observePeerUid().map { it != null }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    private var qrNonce: String = UUID.randomUUID().toString()
     private var qrBitmap: android.graphics.Bitmap? = null
     private var handshakeJob: Job? = null
 
@@ -212,9 +225,60 @@ class PairingViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
+    /**
+     * M-05: the unpair path. `SecurePeerStore.clear()` existed and nothing
+     * called it, so a wrong pairing (wrong QR in a hurry, a phone handed to
+     * the wrong grown-up) could only be fixed by reinstall / clear-data —
+     * which also destroyed the call log and orphaned the old room.
+     *
+     * ORDER MATTERS. The live room is ended FIRST, while the peer UID is
+     * still known: clearing the store first would strand the room with no
+     * way to derive its id. The own handshake doc is deleted best-effort
+     * (the rules only allow deleting an EXPIRED handshake, so a live one
+     * simply expires within 25 minutes). The peer's handshake doc names us
+     * and is owner-only, so it cannot be deleted from here; it expires on
+     * the same clock. The QR nonce is rotated so the next pairing is a
+     * fresh handshake, not a replay of the forgotten one.
+     *
+     * The screen sits behind `ParentGate` (AppNavigation), so this is a
+     * grown-ups-only action by construction, not by a check in this file.
+     * A mis-pairing after this is recoverable in-app; a re-pair is a new
+     * mutual handshake, never an edit of the old room.
+     */
+    fun forgetPairing() {
+        handshakeJob?.cancel()
+        viewModelScope.launch {
+            runCatching { endCurrentRoomIfLive() }
+            runCatching {
+                val ownUid = FirebaseAuth.getInstance().currentUser?.uid ?: return@runCatching
+                firestore.collection("pairings").document(ownUid).delete().await()
+            }
+            store.clear()
+            qrNonce = UUID.randomUUID().toString()
+            qrBitmap = null
+            WebRtcLog.transition("Pairing forgotten; peer store cleared")
+            generateQr()
+        }
+    }
+
+    /** Ends the pair's live room (if any) so unpairing never strands a ringing call. */
+    private suspend fun endCurrentRoomIfLive() {
+        val ownUid = FirebaseAuth.getInstance().currentUser?.uid ?: return
+        val peerUid = store.observePeerUid().first() ?: return
+        val roomId = CallRoom.idFor(ownUid, peerUid) ?: return
+        val signaling = SignalingClient()
+        val doc = signaling.fetchCall(roomId).getOrNull() ?: return
+        if (doc.status in LIVE_ROOM_STATUSES) {
+            signaling.finishCallDetached(roomId, doc.seq, "ENDED")
+        }
+    }
+
     private companion object {
         const val HANDSHAKE_TIMEOUT_MS = 90_000L
         const val HANDSHAKE_TTL_MS = 10 * 60_000L
         const val PAIRED_HOLD_MS = 3_500L
+
+        /** Room statuses a live call can be in; anything else needs no teardown. */
+        val LIVE_ROOM_STATUSES = setOf("RINGING", "CONNECTED")
     }
 }
