@@ -67,6 +67,28 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
                 WebRtcLog.transition("TTS init failed")
             }
         }
+        // M-03: consent starts HERE, in init, on the view model's own scope —
+        // not from the screen's LaunchedEffect. The screen's scope is cancelled
+        // with the composition, so a Helper opened, left, and re-opened never
+        // re-started the gate: the pair job was dead, voiceAllowed kept its
+        // last value, and the mic obeyed a stale grant. init runs once per
+        // view-model lifetime and viewModelScope lives as long as it does.
+        consent.start(appContext, viewModelScope)
+        viewModelScope.launch {
+            consent.decisionFor(ConsentScope.VOICE).collect { d ->
+                val allowed = d?.isGranted == true
+                voiceAllowed = allowed
+                if (!allowed) {
+                    // Same rule as every other feature: revocation tears down
+                    // what is in flight rather than waiting for the next tap.
+                    try { recognizer?.cancel() } catch (_: Throwable) {}
+                    try { tts?.stop() } catch (_: Throwable) {}
+                    _state.update {
+                        it.copy(status = HelperStatus.IDLE, error = null)
+                    }
+                }
+            }
+        }
     }
 
     // ---- STT ----
@@ -88,25 +110,6 @@ class HelperViewModel(application: Application) : AndroidViewModel(application) 
     private val consent = ConsentStore()
 
     private var voiceAllowed = false
-
-    fun start(context: Context, scope: CoroutineScope) {
-        consent.start(context, scope)
-        scope.launch {
-            consent.decisionFor(ConsentScope.VOICE).collect { d ->
-                val allowed = d?.isGranted == true
-                voiceAllowed = allowed
-                if (!allowed) {
-                    // Same rule as every other feature: revocation tears down
-                    // what is in flight rather than waiting for the next tap.
-                    try { recognizer?.cancel() } catch (_: Throwable) {}
-                    try { tts?.stop() } catch (_: Throwable) {}
-                    _state.update {
-                        it.copy(status = HelperStatus.IDLE, error = null)
-                    }
-                }
-            }
-        }
-    }
 
     /**
  * Builds the recognizer, ON-DEVICE ONLY, and refuses rather than falling back.
@@ -204,6 +207,22 @@ private fun ensureRecognizer(): SpeechRecognizer? {
         _state.update { it.copy(status = HelperStatus.IDLE, error = null) }
     }
 
+    /**
+     * Leaving the screen: the consent gate closes with it.
+     *
+     * M-03: this is the load-bearing half. The view model is activity-scoped,
+     * so onCleared() fires only when the activity dies — long after the child
+     * left the Helper — and voiceAllowed is a plain var that would otherwise
+     * keep its last value across a re-entry. Setting it false here means a
+     * re-opened Helper starts denied and is re-granted by the live decision
+     * flow (which keeps collecting, because init owns it) rather than by a
+     * stale flag. The screen calls this from onDispose; stopAll() still
+     * handles the mic/TTS teardown.
+     */
+    fun onScreenExit() {
+        voiceAllowed = false
+    }
+
     /** Leaving the screen: mic off, voice off, back to a tappable button. */
     fun stopAll() {
         try { recognizer?.cancel() } catch (_: Throwable) {}
@@ -224,6 +243,10 @@ private fun ensureRecognizer(): SpeechRecognizer? {
             tts?.shutdown()
         } catch (_: Throwable) {}
         tts = null
+        // M-03: end the consent listeners. (onCleared fires late — the VM is
+        // activity-scoped — so onScreenExit() above is what closes the gate
+        // promptly; this is the final cleanup.)
+        consent.stop()
         super.onCleared()
     }
 
