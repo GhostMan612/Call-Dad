@@ -100,6 +100,43 @@ test("seq can never go backwards", async () => {
   await assertFails(updateDoc(doc(db(DAD), "calls", ROOM), { seq: 4 }));
 });
 
+// ---- status-transition matrix (audit M-09) ----
+//
+// statusValid() alone only says the new status is a known word. Without a
+// transition matrix, ENDED/DECLINED -> RINGING/CONNECTED at the same seq all
+// passed, and every re-entry into RINGING fired a high-priority push with a
+// 1 h TTL — a member could loop ENDED -> RINGING -> ENDED and ring the peer
+// once per cycle with no seq bump, no cooldown and no new generation.
+test("status: ENDED -> RINGING at the same seq is refused", async () => {
+  await seed(ringing(KID, DAD, 1));
+  await assertSucceeds(updateDoc(doc(db(KID), "calls", ROOM), { status: "ENDED" }));
+  await assertFails(updateDoc(doc(db(KID), "calls", ROOM), { status: "RINGING" }));
+});
+
+test("status: DECLINED -> CONNECTED at the same seq is refused", async () => {
+  await seed(ringing(KID, DAD, 1));
+  await assertSucceeds(updateDoc(doc(db(DAD), "calls", ROOM), { status: "DECLINED" }));
+  await assertFails(updateDoc(doc(db(DAD), "calls", ROOM), { status: "CONNECTED" }));
+});
+
+test("status: ENDED -> CONNECTED at the same seq is refused", async () => {
+  await seed(ringing(KID, DAD, 1));
+  await assertSucceeds(updateDoc(doc(db(KID), "calls", ROOM), { status: "ENDED" }));
+  await assertFails(updateDoc(doc(db(KID), "calls", ROOM), { status: "CONNECTED" }));
+});
+
+test("status: CONNECTED -> RINGING at the same seq is refused", async () => {
+  await seed({ ...ringing(KID, DAD, 1), status: "CONNECTED" });
+  await assertFails(updateDoc(doc(db(KID), "calls", ROOM), { status: "RINGING" }));
+});
+
+test("status: same-status metadata echo within a generation is still allowed", async () => {
+  await seed(ringing(KID, DAD, 1));
+  await assertSucceeds(updateDoc(doc(db(KID), "calls", ROOM), {
+    callerCandidates: [{ sdpMid: "0", sdpMLineIndex: 0, sdpCandidate: "candidate:1" }],
+  }));
+});
+
 // ---- same-generation ICE-restart renegotiation (renegotiationRound) ----
 
 // The round is the wire contract that lets a reconnect COMPLETE rather than
