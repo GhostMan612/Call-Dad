@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 class CallMessagingService : FirebaseMessagingService() {
 
@@ -94,35 +95,15 @@ class CallMessagingService : FirebaseMessagingService() {
      * the parent's call rings out. That is the correct direction to fail. The
      * inverse — a visible incoming call the parent believes is switched off — is
      * the failure this whole feature exists to prevent.
+     *
+     * B-03: this is now a thin delegate to the shared
+     * [postConsentGatedFallback], which the foreground service also calls when
+     * its own promotion fails. One gate, two callers — a ring and a
+     * ring-fallback that disagree about the same kill switch would reintroduce
+     * the hole this closes.
      */
     private fun gatedFallback(callId: String, seq: Int) {
-        val ctx = applicationContext
-        CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
-            val allowed = hasConsent(ctx, callId, ConsentScope.CALL)
-            if (allowed) postIncomingCallFallback(ctx, callId, seq)
-            else WebRtcLog.transition("Ring fallback suppressed: consent denied")
-        }
-    }
-
-    /**
-     * One-shot consent for a caller with no ViewModel.
-     *
-     * Shares [ConsentStore.decisionNow] with the foreground service so the two
-     * paths cannot drift apart — a ring and a ring-fallback that disagree about
-     * the same kill switch would reintroduce the hole this closes.
-     */
-    private suspend fun hasConsent(
-        context: Context,
-        callId: String,
-        scope: ConsentScope
-    ): Boolean {
-        val ownUid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
-        val peerUid = SecurePeerStore(context).observePeerUid().first { it != null }
-            ?: return false
-        // decisionNow already fails CLOSED on its own timeout, so no second
-        // timeout is layered on top — one place decides what "could not check"
-        // means, for every caller.
-        return ConsentStore().decisionNow(callId, ownUid, peerUid, scope).isGranted
+        postConsentGatedFallback(applicationContext, callId, seq)
     }
 
     /**
@@ -191,16 +172,6 @@ class CallMessagingService : FirebaseMessagingService() {
         }
     }
 
-    /**
-     * A notification-payload-free data message cannot show its own
-     * notification, so when the FGS path is unavailable we post a heads-up
-     * ourselves. Ringing is lost in this path, but the kid gets a visible,
-     * tappable "Dad is calling" instead of silence.
-     */
-private fun postHeadsUpFallback(callId: String, seq: Int) {
-        postIncomingCallFallback(this, callId, seq)
-    }
-
     @Deprecated("FCM registration tokens stay until the FID-based Admin SDK migration.")
     override fun onNewToken(token: String) {
         WebRtcLog.transition("FCM token refreshed")
@@ -209,29 +180,76 @@ private fun postHeadsUpFallback(callId: String, seq: Int) {
 
     companion object {
         /**
+         * The ONLY fallback any caller may post when the foreground-service
+         * path is unavailable (B-03). Two distinct failures need it:
+         *
+         *  - `startForegroundService()` throwing (a high-priority FCM
+         *    downgraded to normal cannot start an FGS). Handled in
+         *    [CallMessagingService.handleRing] via `gatedFallback`.
+         *  - `ServiceCompat.startForeground()` being REJECTED once the
+         *    service is already running. That throw happens inside the
+         *    service, so `handleRing` has already returned and its catch
+         *    blocks never see it. Handled in
+         *    [CallForegroundService.tryPromoteWithLadder].
+         *
+         * It asks consent FIRST, fail-closed, and posts only if allowed:
+         * the raw poster below must never be called directly from a failure
+         * path. Before B-03 the service called the raw poster on a promote
+         * failure — before its consent gate ever ran — so a revoked child's
+         * phone lit up and buzzed for a call their grown-up had turned off.
+         */
+        fun postConsentGatedFallback(context: Context, callId: String, seq: Int) {
+            CoroutineScope(SupervisorJob() + Dispatchers.Main).launch {
+                if (hasConsent(context, callId, ConsentScope.CALL)) {
+                    postIncomingCallFallback(context, callId, seq)
+                } else {
+                    WebRtcLog.transition("Ring fallback suppressed: consent denied")
+                }
+            }
+        }
+
+        /**
+         * One-shot consent for a caller with no ViewModel.
+         *
+         * Shares [ConsentStore.decisionNow] with the foreground service so
+         * the two paths cannot drift apart — a ring and a ring-fallback that
+         * disagree about the same kill switch would reintroduce the hole this
+         * closes.
+         *
+         * m-02: the peer-uid wait is bounded (15s, mirroring the foreground
+         * service's own identity wait). It used to hang indefinitely on a
+         * cold process whose DataStore read never resolved, which left the
+         * fallback coroutine — and the parent's call — hanging with it.
+         * `decisionNow` already fails CLOSED on its own timeout, so no second
+         * timeout is layered on top of the consent probe itself — one place
+         * decides what "could not check" means, for every caller.
+         */
+        suspend fun hasConsent(
+            context: Context,
+            callId: String,
+            scope: ConsentScope
+        ): Boolean {
+            val ownUid = FirebaseAuth.getInstance().currentUser?.uid ?: return false
+            val peerUid = withTimeoutOrNull(PEER_WAIT_MS) {
+                SecurePeerStore(context).observePeerUid().first { it != null }
+            } ?: return false
+            return ConsentStore().decisionNow(callId, ownUid, peerUid, scope).isGranted
+        }
+
+        /**
          * A notification-payload-free data message cannot show its own
          * notification, so when the FOREGROUND SERVICE path is unavailable we post
          * a heads-up ourselves. Ringing is lost in this path, but the kid gets a
          * visible, tappable "Incoming call" instead of silence.
          *
-         * STATIC AND SHARED, because there are two distinct failures that need it
-         * and only one of them used to have a fallback:
-         *
-         *  - `startForegroundService()` throwing (a high-priority FCM downgraded
-         *    to normal cannot start an FGS). Handled in [handleRing].
-         *  - `ServiceCompat.startForeground()` being REJECTED once the service is
-         *    already running. That throw happens inside the service, so
-         *    `handleRing` has already returned and its catch blocks never see it.
-         *    Before this was shared, that path was TOTAL SILENCE — no ring, no
-         *    notification, no trace — which is the exact permanent no-op
-         *    [handleRing]'s comment claims to have fixed.
-         *
-         * This notification does NOT bypass the kill switch: it is only posted
-         * when the service could not start, and the service's own consent gate
-         * runs before it rings. A visible "Incoming call" on a phone whose parent
-         * pulled the switch is still wrong, so the fallback is a degraded outcome
-         * for a promote failure, not a substitute for the gate — and the gate runs
-         * first in the normal path.
+         * UNGATED. This posts on the high-importance call channel with no
+         * consent check of its own — the check belongs to the caller
+         * ([postConsentGatedFallback] is the only sanctioned one). Do NOT call
+         * this directly from a failure path: the old KDoc claimed the service's
+         * own consent gate runs before it rings, which was false on the
+         * promote-failure path, because the gate lives in `validateAndWatch`
+         * and a rejected promote never gets there. That false claim is how a
+         * revoked child's phone lit up and buzzed (B-03).
          */
         fun postIncomingCallFallback(context: Context, callId: String, seq: Int) {
             runCatching {
@@ -276,5 +294,11 @@ private fun postHeadsUpFallback(callId: String, seq: Int) {
         private const val REQUEST_CODE_FALLBACK = 2002
         private const val NOTIFICATION_ID_CLIP_WAITING = 1003
         private const val REQUEST_CODE_CLIP = 2003
+
+        /**
+         * How long [hasConsent] waits for the paired UID before failing
+         * closed (m-02). Mirrors the foreground service's AUTH_WAIT_MS.
+         */
+        private const val PEER_WAIT_MS = 15_000L
     }
 }

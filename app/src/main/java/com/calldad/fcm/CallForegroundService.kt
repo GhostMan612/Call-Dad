@@ -10,6 +10,7 @@ import android.app.KeyguardManager
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
+import android.app.ForegroundServiceStartNotAllowedException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -57,12 +58,28 @@ import kotlinx.coroutines.withTimeoutOrNull
  * omitted, which is what it was — is a parental control that does not control
  * anything on the path a phone actually takes when it is in a pocket. See
  * [validateAndWatch].
+ *
+ * B-03: the promotion itself is now a state machine ([CallServiceStateMachine],
+ * Signal's pattern) with a failure-returning ladder. A rejected promote used
+ * to post the UNGATED fallback poster and die — before `validateAndWatch`
+ * ever ran, so a revoked child's phone lit up and buzzed on the
+ * high-importance call channel for a call their grown-up had turned off.
+ * Promotion failure now returns a [PromoteOutcome.Failed] naming the reason:
+ * a SECURITY failure retries once as `mediaPlayback` (a type the platform
+ * may permit where `phoneCall` was not), anything else goes straight to the
+ * CONSENT-GATED fallback, and the loud notification is gated on
+ * [CallServiceStateMachine.mayPostLoud]. The raw poster is never called
+ * from this file.
  */
 class CallForegroundService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var watchJob: Job? = null
     private var registration: ListenerRegistration? = null
+
+    /** The lifecycle machine (B-03). Driven from onStartCommand, shutDown,
+     * and onDestroy; see [CallServiceStateMachine]. */
+    private val stateMachine = CallServiceStateMachine()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -72,55 +89,17 @@ class CallForegroundService : Service() {
             return START_NOT_STICKY
         }
 
-        val promoted = runCatching {
-            ServiceCompat.startForeground(
-                this,
-                NOTIFICATION_ID,
-                // THE SILENT CHANNEL, ALWAYS. The FGS-start deadline is strict and
-                // startForeground must run before any network read, so consent
-                // CANNOT be checked first -- and the incoming-call channel is
-                // IMPORTANCE_HIGH, which means a notification posted here can
-                // sound and buzz. That was a kill-switch hole even with the gate
-                // in place: a revoked child's phone lit up and vibrated before
-                // `validateAndWatch` ever got to say no.
-                //
-                // So the promotion uses a channel that cannot make noise. If
-                // consent allows, `startRinging()` below reposts the same id on
-                // the high-importance channel and the phone behaves normally. If
-                // it denies, the child sees nothing at all. No ring, no buzz, no
-                // screen — which is what "calling is turned off" has to mean.
-                buildIncomingCallNotification(
-                    silent = true,
-                    callId = intent?.getStringExtra(EXTRA_CALL_ID).orEmpty(),
-                    seq = intent?.getIntExtra(EXTRA_SEQ, -1) ?: -1
-                ),                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL else 0
-            )
-        }.isSuccess
-        if (!promoted) {
-            // A rejected promote was TOTAL SILENCE: the ring notification could
-            // not be posted by definition, and the heads-up fallback in
-            // CallMessagingService only wraps `startForegroundService()`, which
-            // does NOT throw for a later promote failure. So a child pressing
-            // Call Dad would get nothing at all -- no ring, no notification, no
-            // trace -- and the parent would conclude the phone was broken.
-            //
-            // Post the fallback here instead, so the child's phone at least shows
-            // an incoming call that can be tapped. It cannot ring loudly (that
-            // needs a foreground service), but visible beats silent.
-            val callId = intent?.getStringExtra(EXTRA_CALL_ID).orEmpty()
-            val seq = intent?.getIntExtra(EXTRA_SEQ, -1) ?: -1
-            WebRtcLog.transition("FGS startForeground rejected; posting fallback")
-            runCatching {
-                CallMessagingService.postIncomingCallFallback(applicationContext, callId, seq)
-            }
+        val callId = intent?.getStringExtra(EXTRA_CALL_ID).orEmpty()
+        val seq = intent?.getIntExtra(EXTRA_SEQ, -1) ?: -1
+        stateMachine.onStartRequested()
+        if (!tryPromoteWithLadder(callId, seq)) {
+            // The ladder already moved the machine to STOPPED and posted the
+            // consent-gated fallback (or nothing, if consent denied). There
+            // is no ring to validate and no service to keep.
             stopSelf()
             return START_NOT_STICKY
         }
-        WebRtcLog.transition("FGS started (phoneCall type)")
-
-        val callId = intent?.getStringExtra(EXTRA_CALL_ID).orEmpty()
-        val seq = intent?.getIntExtra(EXTRA_SEQ, -1) ?: -1
+        WebRtcLog.transition("FGS started")
         // Retire the previous ring's resources HERE, on the main thread, before a
         // new coroutine can race the assignment. Doing it inside the coroutine was
         // a leak: if two pushes overlapped, job B could finish its identity waits
@@ -133,6 +112,98 @@ class CallForegroundService : Service() {
         registration = null
         watchJob = scope.launch { validateAndWatch(callId, seq) }
         return START_NOT_STICKY
+    }
+
+    /**
+     * Promotes the service, with a failure-returning ladder (B-03).
+     *
+     * A promotion attempt returns a [PromoteOutcome], never a boolean: a
+     * boolean says "it did not work" and leaves the caller to invent a
+     * recovery, which is how the ungated fallback got written. The ladder:
+     *
+     *  1. `phoneCall` first (the declared type).
+     *  2. On a SECURITY failure only, retry once as `mediaPlayback` — a type
+     *     the platform may permit where `phoneCall` was not (and the one the
+     *     manifest now also declares). A background-start refusal
+     *     (START_NOT_ALLOWED) or anything else is not retried: retrying a
+     *     platform "not right now" is how a service gets into a start loop.
+     *  3. If both fail, the machine goes to STOPPED and the CONSENT-GATED
+     *     fallback is posted ([CallMessagingService.postConsentGatedFallback]).
+     *     A revoked child's phone then sees nothing at all — which is the
+     *     correct direction to fail — instead of lighting up and buzzing on
+     *     the high-importance call channel for a call their grown-up turned
+     *     off. The raw poster is never called from this file.
+     *
+     * Returns true when the service is promoted (either type) and the ring
+     * may proceed to [validateAndWatch]; false when the fallback path was
+     * taken and the service should stop.
+     */
+    private fun tryPromoteWithLadder(callId: String, seq: Int): Boolean {
+        val phoneCallType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL else 0
+        when (val outcome = tryPromote(phoneCallType, callId, seq)) {
+            is PromoteOutcome.Promoted -> return true
+            is PromoteOutcome.Failed -> {
+                WebRtcLog.transition("FGS promote failed (${outcome.failure})")
+                if (outcome.failure == PromoteFailure.SECURITY) {
+                    val mediaType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK else 0
+                    if (tryPromote(mediaType, callId, seq) is PromoteOutcome.Promoted) {
+                        WebRtcLog.transition("FGS promoted on mediaPlayback fallback type")
+                        return true
+                    }
+                }
+            }
+        }
+        stateMachine.onPromoteFailed()
+        WebRtcLog.transition("FGS promotion failed on every type; posting gated fallback")
+        runCatching {
+            CallMessagingService.postConsentGatedFallback(applicationContext, callId, seq)
+        }
+        return false
+    }
+
+    /**
+     * One promotion attempt. The failure is a value, so the caller can
+     * decide — and the decision is in exactly one place
+     * ([tryPromoteWithLadder]), not smeared across catch blocks.
+     *
+     * `ForegroundServiceStartNotAllowedException` is a subclass of
+     * `IllegalStateException`, so it is caught FIRST: catching the parent
+     * first would swallow the distinction between "the platform refused
+     * right now" and "something else went wrong".
+     *
+     * THE SILENT CHANNEL, ALWAYS. The FGS-start deadline is strict and
+     * startForeground must run before any network read, so consent CANNOT
+     * be checked first — and the incoming-call channel is IMPORTANCE_HIGH,
+     * which means a notification posted here can sound and buzz. That was a
+     * kill-switch hole even with the gate in place: a revoked child's phone
+     * lit up and vibrated before `validateAndWatch` ever got to say no.
+     *
+     * So the promotion uses a channel that cannot make noise. If consent
+     * allows, `promoteNotification` below reposts the same id on the
+     * high-importance channel and the phone behaves normally. If it denies,
+     * the child sees nothing at all. No ring, no buzz, no screen — which is
+     * what "calling is turned off" has to mean.
+     */
+    private fun tryPromote(type: Int, callId: String, seq: Int): PromoteOutcome {
+        return try {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                buildIncomingCallNotification(silent = true, callId = callId, seq = seq),
+                type
+            )
+            PromoteOutcome.Promoted
+        } catch (e: ForegroundServiceStartNotAllowedException) {
+            PromoteOutcome.Failed(PromoteFailure.START_NOT_ALLOWED)
+        } catch (e: SecurityException) {
+            PromoteOutcome.Failed(PromoteFailure.SECURITY)
+        } catch (e: IllegalStateException) {
+            PromoteOutcome.Failed(PromoteFailure.OTHER)
+        } catch (e: Throwable) {
+            PromoteOutcome.Failed(PromoteFailure.OTHER)
+        }
     }
 
     /**
@@ -251,9 +322,15 @@ class CallForegroundService : Service() {
 
     /**
      * Re-posts [NOTIFICATION_ID] on the loud call channel. Only reached after
-     * consent and liveness have both passed.
+     * consent and liveness have both passed — and only while the machine says
+     * the service is foregrounded (B-03): a failed promotion must never post
+     * loud, because loud is the thing the consent gate exists to control.
      */
     private fun promoteNotification(callId: String, seq: Int) {
+        if (!stateMachine.mayPostLoud()) {
+            WebRtcLog.transition("FGS loud notification withheld: service not started")
+            return
+        }
         runCatching {
             getSystemService(android.app.NotificationManager::class.java)?.notify(
                 NOTIFICATION_ID,
@@ -292,6 +369,7 @@ class CallForegroundService : Service() {
     }
 
     private fun shutDown() {
+        stateMachine.onStopRequested()
         CallAudioManager.stopRinging(CallAudioManager.OWNER_SERVICE)
         registration?.remove()
         registration = null
@@ -302,6 +380,7 @@ class CallForegroundService : Service() {
 
     override fun onDestroy() {
         isRunning = false
+        stateMachine.onStopped()
         registration?.remove()
         scope.cancel()
         super.onDestroy()
