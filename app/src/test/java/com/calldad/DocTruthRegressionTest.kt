@@ -104,15 +104,25 @@ class DocTruthRegressionTest {
      * The narrow `firebase deploy --only firestore:rules` allow existed only to
      * unblock one deploy. It outlived that deploy and sat one line under a deny
      * while three documents insisted there was no exception at all.
+     *
+     * The pin is on ANY non-deny rule, not just "allow": the live exception
+     * at `opencode.json:38` is an "ask", which the old `"allow"`-only regex
+     * passed straight through. An "ask" still lets a deploy happen (after a
+     * prompt), so it is the same hole in a quieter coat. This test is RED on
+     * the current tree until that rule is removed — the removal itself is a
+     * decision (spec §4(3)), not part of this change, and the pin going red
+     * is the point: it is what stops the next exception from outliving its
+     * deploy.
      */
     @Test
     fun noDeployAllowOutlivesTheDeployItExistedFor() {
         val config = read("opencode.json")
         assertFalse(
-            "opencode.json grants a firebase deploy allow. RULES.md §1.5a, AGENTS.md " +
-                "and CHECKLIST.md all state there is NO exception; an allow that " +
-                "outlives its one use is a hole in the law, not a permission.",
-            Regex(""""firebase[^"]*deploy[^"]*"\s*:\s*"allow"""").containsMatchIn(config)
+            "opencode.json grants a firebase deploy rule that is not a deny. " +
+                "RULES.md §1.5a, AGENTS.md and CHECKLIST.md all state there is " +
+                "NO exception; a non-deny rule that outlives its one use is a " +
+                "hole in the law, not a permission.",
+            Regex(""""firebase[^"]*deploy[^"]*"\s*:\s*"(allow|ask)"""").containsMatchIn(config)
         )
         assertTrue(
             "the blanket deploy deny must survive",

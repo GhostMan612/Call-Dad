@@ -73,3 +73,5 @@ The emulator suite is a **security** gate, and a security gate that skips must n
 
 Run the suite with the JVM on PATH, or it exits non-zero and looks like a pass-by-skip:
 `cd tools\rules-test; $env:JAVA_HOME="C:\android\Android Studio\jbr"; $env:Path="$env:JAVA_HOME\bin;$env:Path"; npx firebase emulators:exec --only firestore --project demo-calldad "node --test"`
+
+- **Gate wiring (2026-12-08, M-17/M-21):** `tools/validate_opencode_config.py --self-test` is now a `config` gate in `.opencode/tools/gate.ts` (and part of `'all'`); `tools/check_control_bytes.py` runs in the `verify` step and fails loudly (exit 2) instead of printing a vacuous green when it scans nothing. VM runs 2026-12-08: config self-test 5/5 negative controls PASS + live `opencode.json` PASS; control-bytes non-git dir now exits 2 (was a vacuous exit-0 "none"), clean tracked file exits 0, file with 0x01 exits 1 with the finding. The DocTruth deploy pin now asserts no non-deny `firebase*deploy*` rule, so the suite is RED until `opencode.json:38` ("ask") is removed (decision §4(3)).

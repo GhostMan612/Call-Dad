@@ -49,13 +49,13 @@ function cmdline(argv: string[]): string {
 
 export default tool({
   description:
-    "Run the Call-Dad repo verification gate for this lane. Executes tools/verify_project.py, the flavored unit-test and lint tasks, the Cloud Function test, AND the Firestore rules emulator suite. Refuses any assemble/install/connected/deploy command. Reports PASS/FAIL/SKIPPED per gate; a skipped SECURITY gate is called out in the verdict rather than reported as green.",
+    "Run the Call-Dad repo verification gate for this lane. Executes tools/verify_project.py, the control-bytes scan, the opencode config self-test, the flavored unit-test and lint tasks, the Cloud Function test, AND the Firestore rules emulator suite. Refuses any assemble/install/connected/deploy command. Reports PASS/FAIL/SKIPPED per gate; a skipped SECURITY gate is called out in the verdict rather than reported as green.",
   args: {
     gate: tool.schema
-      .enum(["verify", "unit", "lint", "functions", "rules", "all"])
+      .enum(["verify", "config", "unit", "lint", "functions", "rules", "all"])
       .default("all")
       .describe(
-        "Which gate to run. 'all' = verify + unit + lint + functions + rules (emulator).",
+        "Which gate to run. 'all' = verify + config + unit + lint + functions + rules (emulator).",
       ),
     gradle_timeout_minutes: tool.schema
       .number()
@@ -66,7 +66,7 @@ export default tool({
     const cwd = context.directory || context.worktree
     const want = new Set(
       args.gate === "all"
-        ? ["verify", "unit", "lint", "functions", "rules"]
+        ? ["verify", "config", "unit", "lint", "functions", "rules"]
         : [args.gate],
     )
     const results: string[] = []
@@ -75,10 +75,42 @@ export default tool({
 
     if (want.has("verify")) {
       const r = run([PY, "tools\\verify_project.py"], cwd, 180_000)
+      // m-35: concatenate, never `out || err`. Same reason as the unit/lint
+      // branches below: the diagnostics live on stderr and `||` threw them
+      // away, so a FAIL printed with no reason in it. This branch had the
+      // same bug the unit/lint branches were fixed for.
+      const full = `${r.out}\n${r.err}`
       if (r.code === 0) results.push(`verify: PASS\n${tail(r.out, 5)}`)
       else {
         failed++
-        results.push(`verify: FAIL (exit ${r.code})\n${tail(r.out || r.err, 30)}`)
+        results.push(`verify: FAIL (exit ${r.code})\n${tail(full, 30)}`)
+      }
+      // M-21: the control-bytes scan was never wired into any gate, so it
+      // ran nowhere — and on a non-git directory it printed a vacuous green
+      // over zero files scanned. It runs here, in the verify step, so a
+      // control byte fails the gate the same way a missing file does, and a
+      // vacuous run fails loudly (exit 2) instead of passing.
+      const cb = run([PY, "tools\\check_control_bytes.py"], cwd, 180_000)
+      if (cb.code === 0) results.push(`control bytes: PASS\n${tail(cb.out, 5)}`)
+      else {
+        failed++
+        results.push(`control bytes: FAIL (exit ${cb.code})\n${tail(`${cb.out}\n${cb.err}`, 30)}`)
+      }
+    }
+
+    if (want.has("config")) {
+      // M-17: the opencode config validator was never wired into any gate
+      // either. The deploy-allow hole (an "ask" rule one line under a deny,
+      // with three documents insisting no exception existed) sat live
+      // because nothing executed the config's expectation.
+      // `--self-test` runs the validator's own five negative controls plus
+      // a live check of opencode.json, so a broken validator goes red
+      // instead of passing a broken config.
+      const r = run([PY, "tools\\validate_opencode_config.py", "--self-test"], cwd, 300_000)
+      if (r.code === 0) results.push(`config: PASS\n${tail(r.out, 5)}`)
+      else {
+        failed++
+        results.push(`config: FAIL (exit ${r.code})\n${tail(`${r.out}\n${r.err}`, 30)}`)
       }
     }
 
