@@ -27,6 +27,63 @@ service cloud.firestore {
             && request.auth.uid in members();
       }
 
+      // B-02: consent gating on the room write itself. The rules used to
+      // enforce consent only at authorship (a grant must come from the peer)
+      // and never on the call: any member could ring, clip, chat or share
+      // with no grant at all. These helpers close that at write time.
+      //
+      // A grant is live when it was issued by the named grantor, covers the
+      // scope, has started, and has not expired. `exists()` runs first so
+      // `get()` is never evaluated on a missing doc, and the doc's fields
+      // are bound once as an argument so the read happens a single time.
+      //
+      // Revocations are NOT checked here: they are auto-id docs, so the
+      // rules cannot query them. The callable (functions/consent.js) is the
+      // revocation-aware gate; this one covers grant-existence, scope and
+      // expiry. A revoked grant therefore still passes the rules gate and is
+      // stopped at the push — the write lands, the phone does not ring.
+      // That split is deliberate and is recorded here so nobody "fixes" it
+      // by removing the callable check.
+      function consentDocPath(granteeUid) {
+        return /databases/$(database)/documents/calls/$(callId)/consents/$(granteeUid);
+      }
+
+      function grantFieldsLive(fields, grantorUid, scope) {
+        return fields.grantorUid == grantorUid
+            && fields.scopes is list
+            && fields.scopes.hasAny([scope])
+            && fields.grantedAt is timestamp
+            && fields.grantedAt <= request.time
+            && fields.expiresAt is timestamp
+            && fields.expiresAt > request.time;
+      }
+
+      function grantDocLive(granteeUid, grantorUid, scope) {
+        return exists(consentDocPath(granteeUid))
+            && grantFieldsLive(get(consentDocPath(granteeUid)).data, grantorUid, scope);
+      }
+
+      function otherMember(uid) {
+        return members()[0] == uid ? members()[1] : members()[0];
+      }
+
+      // Either direction: the sender may act because the other member
+      // granted them the scope, or because the sender IS the grantor (they
+      // authored a grant naming the other member) — mirroring
+      // ConsentStore.isGrantor, which holds every scope for the grantor. A
+      // parent who granted the child PTT may therefore send a clip too;
+      // without the second branch the grantor could never send anything.
+      function scopeGrantLive(fromUid, scope) {
+        return grantDocLive(fromUid, otherMember(fromUid), scope)
+            || grantDocLive(otherMember(fromUid), fromUid, scope);
+      }
+
+      // A room may enter RINGING only on a live CALL grant in either
+      // direction (the caller holds one, or the caller is the grantor).
+      function callGrantLive(data) {
+        return scopeGrantLive(data.callerUid, 'CALL');
+      }
+
       // The written parties must be exactly the two members, distinct.
       function partiesValid(data) {
         return data.callerUid in members()
@@ -43,12 +100,14 @@ service cloud.firestore {
       // List: denied. Clients address their one room by id.
       allow list: if false;
 
-      // Create: only a member, calling as themselves, starting RINGING.
+      // Create: only a member, calling as themselves, starting RINGING,
+      // on a live CALL grant (B-02).
       allow create: if isMember()
                     && partiesValid(request.resource.data)
                     && request.resource.data.callerUid == request.auth.uid
                     && request.resource.data.status == 'RINGING'
-                    && request.resource.data.seq is int;
+                    && request.resource.data.seq is int
+                    && callGrantLive(request.resource.data);
 
       // Update: members only. A new generation (seq bump) must be a
       // RINGING offer by the writer; within a generation the parties are
@@ -88,7 +147,14 @@ service cloud.firestore {
                           ? (request.resource.data.callerUid == resource.data.callerUid
                              && request.resource.data.calleeUid == resource.data.calleeUid)
                           : (request.resource.data.status == 'RINGING'
-                             && request.resource.data.callerUid == request.auth.uid));
+                             && request.resource.data.callerUid == request.auth.uid))
+                    // B-02: entering RINGING needs a live CALL grant. Updates
+                    // that stay RINGING (ICE trickle) or that leave it (answer
+                    // / end) are ungated by design — a grant must not be
+                    // needed to hang up.
+                    && (request.resource.data.status != 'RINGING'
+                        || resource.data.status == 'RINGING'
+                        || callGrantLive(request.resource.data));
 
       // Delete: a TERMINAL room may be removed by a member; a live one may
       // not. This was `if false` for every case, which meant that after a
@@ -111,6 +177,7 @@ service cloud.firestore {
                       && request.resource.data.audio.size() <= 200000
                       && request.resource.data.durationMs is int
                       && request.resource.data.createdAt == request.time
+                      && scopeGrantLive(request.resource.data.from, 'PTT')
                       && request.resource.data.keys().hasOnly(
                            ['from', 'audio', 'durationMs', 'createdAt']);
         allow update: if false;
@@ -145,6 +212,7 @@ service cloud.firestore {
                       && request.resource.data.from == request.auth.uid
                       && chatBodyOk()
                       && request.resource.data.createdAt == request.time
+                      && scopeGrantLive(request.resource.data.from, 'TEXT')
                       && chatCreateFields()
                       && chatCreateClean();
         // Receipts only. A member may advance deliveredAt/readAt on any message
@@ -192,6 +260,7 @@ service cloud.firestore {
                       && request.resource.data.sha256.size() == 64
                       && request.resource.data.mime == 'image/webp'
                       && request.resource.data.createdAt == request.time
+                      && scopeGrantLive(request.resource.data.from, 'PHOTO')
                       && photoMetaFields();
         // Metadata is immutable once written: a sender must not be able to swap
         // the digest or the size after the fact and make a failed transfer

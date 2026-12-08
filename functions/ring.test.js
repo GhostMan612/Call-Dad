@@ -35,3 +35,12 @@ test("parties outside the room id never push", () => {
   assert.strictEqual(ringTarget("family_channel_x", null, ringing(1)), null);
   assert.strictEqual(ringTarget(ROOM, null, ringing(1, { calleeUid: "aaaaaaaaaa" })), null);
 });
+
+test("a non-integer seq yields null, not a sentinel (m-18)", () => {
+  // The rules require `seq is int`, so this only happens on a doc that was
+  // not written through the client. The old `-1` looked like a real seq to
+  // anything downstream that compared it.
+  assert.deepStrictEqual(ringTarget(ROOM, null, ringing("1")), { calleeUid: "bbbbbbbbbb", seq: null });
+  assert.deepStrictEqual(ringTarget(ROOM, null, ringing(1.5)), { calleeUid: "bbbbbbbbbb", seq: null });
+  assert.deepStrictEqual(ringTarget(ROOM, null, ringing(undefined)), { calleeUid: "bbbbbbbbbb", seq: null });
+});

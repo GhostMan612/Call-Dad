@@ -114,10 +114,11 @@ export default tool({
     }
 
     if (want.has("functions")) {
-      // BOTH files. Running only ring.test.js is 6 of 13 tests, and a 6-test
-      // result reads as a 7-test regression rather than as a partial run.
+      // ALL THREE files. Running only ring.test.js is 7 of 23 tests, and a
+      // 7-test result reads as a 16-test regression rather than as a
+      // partial run.
       const r = run(
-        ["node", "--test", "functions/ring.test.js", "functions/clip.test.js"],
+        ["node", "--test", "functions/ring.test.js", "functions/clip.test.js", "functions/consent.test.js"],
         cwd,
         300_000,
       )
@@ -128,7 +129,7 @@ export default tool({
         if (/not recognized|ENOENT/i.test(combined)) {
           skipped++
           results.push(
-            "functions: SKIPPED (node not on PATH in this shell) — operator must run `node --test functions/ring.test.js functions/clip.test.js` (13 tests: 6 ring + 7 clip)",
+            "functions: SKIPPED (node not on PATH in this shell) — operator must run `node --test functions/ring.test.js functions/clip.test.js functions/consent.test.js` (23 tests: 7 ring + 7 clip + 9 consent)",
           )
         } else {
           results.push(`functions: FAIL (exit ${r.code})\n${tail(combined, 40)}`)
