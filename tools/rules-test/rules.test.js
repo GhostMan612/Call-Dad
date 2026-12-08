@@ -231,6 +231,33 @@ test("users: token doc is owner-only", async () => {
   await assertFails(setDoc(doc(db(EVE), "users", KID), { fcmToken: "evil" }));
 });
 
+// ---- users field allowlist (audit M-14) ----
+//
+// A bare owner-only `allow read, write` let any owner store arbitrary data,
+// a non-string token (which fed the M-12 retry loop: send() threw
+// invalid-argument, not a permanent token code), or delete the doc — after
+// which pushToCallee silently skipped every ring. The only writer is
+// PushTokenRegistrar: exactly fcmToken + updatedAt (server timestamp).
+test("users: a non-string token is refused", async () => {
+  await assertFails(setDoc(doc(db(KID), "users", KID), { fcmToken: 123 }));
+  await assertFails(setDoc(doc(db(KID), "users", KID), { fcmToken: { nested: "x" } }));
+  await assertFails(setDoc(doc(db(KID), "users", KID), { fcmToken: true }));
+});
+
+test("users: extra fields are refused", async () => {
+  await assertFails(setDoc(doc(db(KID), "users", KID), { fcmToken: "synthetic", note: "x" }));
+  await assertFails(setDoc(doc(db(KID), "users", KID), { fcmToken: "synthetic", updatedAt: "not-a-time" }));
+});
+
+test("users: an empty token is refused", async () => {
+  await assertFails(setDoc(doc(db(KID), "users", KID), { fcmToken: "" }));
+});
+
+test("users: the owner cannot delete their own token doc", async () => {
+  await assertSucceeds(setDoc(doc(db(KID), "users", KID), { fcmToken: "synthetic" }));
+  await assertFails(deleteDoc(doc(db(KID), "users", KID)));
+});
+
 const clip = (from, size = 1000) => ({
   from, audio: Bytes.fromUint8Array(new Uint8Array(size)), durationMs: 1200,
   createdAt: serverTimestamp(),
