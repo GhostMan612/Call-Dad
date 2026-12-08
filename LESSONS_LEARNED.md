@@ -53,7 +53,7 @@ in the docs* to *the command in the tool* — a doc can be right and the tool wr
 and nothing notices, which is the same shape as the vc10 kill switch: every part
 existed, no part checked another.
 **Check.** `DocTruthRegressionTest` pins the ramp's command and asserts no
-`firebase*deploy*` allow exists in `opencode.json`; and the tool itself now runs
+non-deny `firebase*deploy*` rule exists in `opencode.json`; and the tool itself now runs
 both files. The general rule: **when a document names a command, something must
 execute that command's expectation.** A rule expressed only as prose is a rule
 that decays silently, and it decays toward the shorter, cheaper command.

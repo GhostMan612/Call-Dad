@@ -81,8 +81,12 @@ are **SKIPPED, not failed** — say so; never carry a previous run's count forwa
 firebase deploy --only firestore:rules,functions
 ```
 
-`opencode.json` denies every `firebase*deploy*` for this lane. There is no exception and
-there is no narrow allow — if you find one, it is a bug, not a permission.
+`opencode.json` denies every `firebase*deploy*` for this lane — except one live
+`"ask"` rule (`"firebase deploy --only firestore:rules,functions"`, `opencode.json:38`),
+left over from a deploy that has already happened. The DocTruth pin now asserts
+no non-deny `firebase*deploy*` rule exists, so the suite is RED until that rule is
+removed; the removal itself is a decision (reconciliation spec §4(3)), not a
+silent edit. If you find any OTHER non-deny deploy rule, it is a bug, not a permission.
 
 ### Read-only device checks (allowed, no installs)
 
