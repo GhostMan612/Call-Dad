@@ -187,7 +187,7 @@ class PttHonestyTest {
         // Match the real stop call, not the prose: this file's own comment says
         // "MediaRecorder.stop() finalises ...", and a naive indexOf("r.stop()")
         // hits THAT first and reports a false failure.
-        val body = engine.substringAfter("override suspend fun stopTransmitting()").substringAfter("{")
+        val body = SourceSlices.functionBody(engine, "override suspend fun stopTransmitting()")
         val stopIdx = body.indexOf("runCatching { r.stop() }")
         val drainIdx = body.indexOf("delay(ENCODER_DRAIN_MS)")
         assertTrue("the real r.stop() call not found", stopIdx >= 0)

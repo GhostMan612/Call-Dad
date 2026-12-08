@@ -29,7 +29,7 @@ class ReconnectRegressionTest {
 
     private fun codeOnly(src: String): String = Regex("""//[^\n]*""").replace(src, "")
     private fun body(src: String, signature: String): String =
-        codeOnly(src.substringAfter(signature).substringBefore("\n    }"))
+        codeOnly(SourceSlices.slice(src, signature, "\n    }"))
 
     /**
      * BUG 1 (CRITICAL): the caller applied the PREVIOUS answer to its own restart

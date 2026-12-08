@@ -42,91 +42,14 @@ class WiringRegressionTest {
     private fun photoClient() = read("photos/PhotoClient.kt")
 
     /**
- * The body of the function whose declaration starts with [signature], with
-     * COMMENTS STRIPPED.
-     *
-     * Brace-matched, so it cannot drift when an unrelated member is added or
-     * reordered above it. Comments removed, so a KDoc that names the forbidden
-     * construct in order to explain its absence is not read as its presence.
-     *
-     * Every "does this function still do the forbidden thing" assertion in this
-     * file used `substringAfter(sig).substringBefore(otherMarker)`, and that is a
-     * trap twice over:
-     *
-     *  1. **`substringBefore` returns the ENTIRE remaining source when its
-     *     delimiter is absent.** Moving the second marker silently widened the
-     *     slice to the whole file.
-     *  2. The forbidden token was then found *inside a comment* explaining why it
-     *     must not appear — so `markVisibleAsRead()` and `BitmapFactory
-     *     .decodeByteArray` were both reported as violations of code that
-     *     correctly contained neither.
-     *
-     * Together those made two real regression checks into tests that could only
-     * fail, and both had been failing silently behind a green gate. A slice is
-     * only meaningful if you know where it ends (count braces) and you are
-     * reading CODE (strip comments).
+     * The body of the function whose declaration starts with [signature], with
+     * COMMENTS STRIPPED. Moved to [SourceSlices.functionBody] (audit M-15) —
+     * brace-matched and comment-stripped, so a slice cannot drift when an
+     * unrelated member is added above it, and a KDoc naming the forbidden
+     * construct is not read as its presence. See that file for the trap.
      */
-    private fun functionBody(source: String, signature: String): String {
-        val start = source.indexOf(signature)
-        require(start >= 0) {
-            "no function starting with '$signature' — this test is now vacuous and " +
-                "must be updated, not deleted"
-        }
-        // An EXPRESSION body (`fun f(): T = expr`) has no brace of its own, and
-        // the first `{` after it belongs to something inside the expression — a
-        // `filterNot { ... }` lambda, say. Brace-matching from there returns the
-        // lambda and nothing else, which silently makes the slice useless.
-        //
-        // `prepend` is exactly that shape, so this is not hypothetical. Detect a
-        // top-level `=` between the signature and the first `{` (paren-depth 0, so
-        // a default-argument `=` does not count) and slice to the next member
-        // declaration instead.
-        val eq = topLevelAssignmentAfter(source, start)
-        if (eq >= 0) {
-            val end = Regex("""(?m)^\s{4}(?:private|internal|public|override|fun|val|var|@)""")
-                .find(source, eq)?.range?.first ?: source.length
-            return stripComments(source.substring(eq, end))
-        }
-
-        val open = source.indexOf('{', start)
-        require(open >= 0) { "'$signature' has no body" }
-        var depth = 0
-        var i = open
-        while (i < source.length) {
-            when (source[i]) {
-                '{' -> depth++
-                '}' -> {
-                    depth--
-                    if (depth == 0) {
-                        return stripComments(source.substring(open + 1, i))
-                    }
-                }
-            }
-            i++
-        }
-        throw AssertionError("unbalanced braces after '$signature'")
-    }
-
-    /** Index of a `=` at paren depth 0 in [source] after [from], or -1. */
-    private fun topLevelAssignmentAfter(source: String, from: Int): Int {
-        var depth = 0
-        var i = from
-        while (i < source.length) {
-            when (source[i]) {
-                '(' -> depth++
-                ')' -> depth--
-                '=' -> if (depth == 0) return i
-                '{', '\n' -> if (source[i] == '{') return -1 // block body, not an expression
-            }
-            i++
-        }
-        return -1
-    }
-
-    /** Comments out of a source slice. `//` first, so `//` inside `/* */` is safe. */
-    private fun stripComments(src: String): String =
-        src.replace(Regex("""(?m)//.*$"""), " ")
-            .replace(Regex("""/\*.*?\*/""", RegexOption.DOT_MATCHES_ALL), " ")
+    private fun functionBody(source: String, signature: String): String =
+        SourceSlices.functionBody(source, signature)
 
     /**
      * Every `ConsentScope` the chat screen and send path depend on must be
@@ -216,9 +139,7 @@ class WiringRegressionTest {
      */
     @Test
     fun theChatListenerWindowIsTheNewestMessages() {
-        val body = chatClient()
-            .substringAfter("private fun listen()")
-            .substringBefore("private fun stampDelivered")
+        val body = SourceSlices.slice(chatClient(), "private fun listen()", "private fun stampDelivered")
         assertTrue(
             "the listener must query DESCENDING so its window is the newest messages",
             Regex("""orderBy\("createdAt",\s*Query\.Direction\.DESCENDING\)""")
@@ -294,7 +215,7 @@ class WiringRegressionTest {
     @Test
     fun theSendBitmapIsRecycledInAFinally() {
         val vm = photoVm()
-        val send = vm.substringAfter("fun send(bitmap: Bitmap)").substringBefore("fun clearProblem()")
+        val send = SourceSlices.slice(vm, "fun send(bitmap: Bitmap)", "fun clearProblem()")
         assertTrue(
             "the source bitmap must be recycled in a finally, after client.send " +
                 "resolves",
