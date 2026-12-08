@@ -191,16 +191,6 @@ class CallMessagingService : FirebaseMessagingService() {
         }
     }
 
-    /**
-     * A notification-payload-free data message cannot show its own
-     * notification, so when the FGS path is unavailable we post a heads-up
-     * ourselves. Ringing is lost in this path, but the kid gets a visible,
-     * tappable "Dad is calling" instead of silence.
-     */
-private fun postHeadsUpFallback(callId: String, seq: Int) {
-        postIncomingCallFallback(this, callId, seq)
-    }
-
     @Deprecated("FCM registration tokens stay until the FID-based Admin SDK migration.")
     override fun onNewToken(token: String) {
         WebRtcLog.transition("FCM token refreshed")

@@ -49,7 +49,7 @@ class QuietNotificationTest {
 
     /** The body of a function, anchored on its declaration, comments removed. */
     private fun body(src: String, signature: String): String =
-        codeOnly(src.substringAfter(signature).substringBefore("\n    }"))
+        codeOnly(SourceSlices.slice(src, signature, "\n    }"))
 
     private val messageChannelBody = body(app, "private fun createMessageChannel()")
     // Sliced on the BUILDER, not on handleClipWaiting. That handler became a thin
@@ -209,7 +209,7 @@ class QuietNotificationTest {
         // showing OVER the keyguard once launched, so the fix is to never opt in
         // and let the platform handle a locked screen.
         val onCreate = codeOnly(
-            activity.substringAfter("override fun onCreate(").substringBefore("\n    }")
+            SourceSlices.slice(activity, "override fun onCreate(", "\n    }")
         )
         assertTrue(
             "MainActivity must call setShowWhenLocked(false). Found: " + onCreate,
@@ -238,8 +238,7 @@ class QuietNotificationTest {
         // launches the activity over the lock screen; it must be conditional on
         // the phone already being usable.
         val build = codeOnly(
-            service2.substringAfter("private fun buildIncomingCallNotification(")
-                .substringBefore("\n    }")
+            SourceSlices.slice(service2, "private fun buildIncomingCallNotification(", "\n    }")
         )
         assertTrue(
             "the ring must check the keyguard before taking over the screen",
@@ -261,8 +260,7 @@ class QuietNotificationTest {
         // The fix must not have made a locked phone silent. The ring still
         // needs PRIORITY_MAX and a heads-up; only the screen takeover is gated.
         val build = codeOnly(
-            service2.substringAfter("private fun buildIncomingCallNotification(")
-                .substringBefore("\n    }")
+            SourceSlices.slice(service2, "private fun buildIncomingCallNotification(", "\n    }")
         )
         assertTrue(
             "the call notification must stay CATEGORY_CALL so Android shows it on " +
@@ -285,5 +283,26 @@ class QuietNotificationTest {
         assertTrue("CHANNEL_INCOMING_CALL id not found", ring != null)
         assertTrue("CHANNEL_PTT_MESSAGE id not found", msg != null)
         assertFalse("the two channel ids must differ (both = $ring)", ring != null && ring == msg)
+    }
+
+    /**
+     * m-01: `postHeadsUpFallback` was a private helper with ZERO callers that
+     * called the ungated `postIncomingCallFallback` directly — one wiring
+     * mistake from re-opening B-03 (a ring the kill switch never saw).
+     * Deleted rather than gated: nothing called it, and the two live call
+     * sites already go through gated routes (the consent-gated `handleRing`
+     * path, and the FGS-rejected path in `CallForegroundService`). This test
+     * pins the absence, so a re-introduction fails here instead of on a
+     * child's phone. Scanned on code only, so a comment naming it does not
+     * trip the test.
+     */
+    @Test
+    fun theDeadUngatedFallbackHelperIsGone() {
+        assertFalse(
+            "postHeadsUpFallback must not exist: it called the ungated " +
+                "postIncomingCallFallback directly with no consent check, and " +
+                "any future caller would re-open B-03",
+            codeOnly(service).contains("postHeadsUpFallback")
+        )
     }
 }
