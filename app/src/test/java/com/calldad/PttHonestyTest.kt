@@ -187,7 +187,7 @@ class PttHonestyTest {
         // Match the real stop call, not the prose: this file's own comment says
         // "MediaRecorder.stop() finalises ...", and a naive indexOf("r.stop()")
         // hits THAT first and reports a false failure.
-        val body = engine.substringAfter("override suspend fun stopTransmitting()").substringAfter("{")
+        val body = SourceSlices.functionBody(engine, "override suspend fun stopTransmitting()")
         val stopIdx = body.indexOf("runCatching { r.stop() }")
         val drainIdx = body.indexOf("delay(ENCODER_DRAIN_MS)")
         assertTrue("the real r.stop() call not found", stopIdx >= 0)
@@ -257,5 +257,60 @@ class PttHonestyTest {
             "TRANSPORT_ERROR",
             "UNKNOWN"
         ).forEach { assertTrue("missing PttFailureKind.$it", kinds.contains(it)) }
+    }
+
+    // ---- the receive queue must be bounded while revoked (m-04) ----
+
+    @Test
+    fun theReceiveQueueIsBounded() {
+        // Was: Channel.UNLIMITED. A revoked phone queued voice clips without
+        // end (each up to MAX_CLIP_BYTES) while the player waited out the
+        // gate — unbounded memory for messages nobody may ever hear.
+        assertFalse(
+            "the PTT receive queue must not be UNLIMITED",
+            engine.contains("Channel.UNLIMITED")
+        )
+        assertTrue(
+            "the receive queue must drop the oldest buffered clip when full",
+            engine.contains("BufferOverflow.DROP_OLDEST")
+        )
+        assertTrue(
+            "the receive queue bound must be 16 clips (16 x 200KB ≈ 3.2MB)",
+            engine.contains("MAX_QUEUED_CLIPS = 16")
+        )
+    }
+
+    @Test
+    fun theListenerGatesEachClipWhileRevoked() {
+        // Was: inboundAllowed was checked only when the listener ATTACHED. A
+        // revocation landing after attach kept queueing clips straight into
+        // the player. The gate must be per event, BEFORE the clip is marked
+        // seen — otherwise the skipped clip is never swept on re-allow.
+        val listener = SourceSlices.slice(engine, "addSnapshotListener", "private fun deleteClip")
+        val gateAt = SourceSlices.requireIndex(listener, "if (!inboundAllowed) continue")
+        val seenAt = SourceSlices.requireIndex(listener, "seenClips.add(doc.id)")
+        assertTrue(
+            "the per-event gate must come BEFORE the clip is marked seen",
+            gateAt < seenAt
+        )
+    }
+
+    @Test
+    fun reAllowReattachesTheListenerAndSeenSurvivesTheRoom() {
+        // The per-event gate above only works if re-allow re-attaches the
+        // listener (the fresh snapshot sweeps the skipped clips) and if the
+        // seen set is NOT cleared on every attach (which would re-queue clips
+        // already buffered or already played).
+        val gate = SourceSlices.functionBody(engine, "fun setInboundAllowed(allowed: Boolean)")
+        assertTrue(
+            "re-allowing must re-attach the listener to sweep missed clips",
+            gate.contains("listenForClips(pair)")
+        )
+        val guardAt = SourceSlices.requireIndex(engine, "if (p?.roomId != lastListenedRoomId)")
+        val clearAt = SourceSlices.requireIndex(engine, "seenClips.clear()")
+        assertTrue(
+            "seenClips must be cleared only when the room changes, not on every attach",
+            guardAt < clearAt && clearAt - guardAt < 200
+        )
     }
 }
