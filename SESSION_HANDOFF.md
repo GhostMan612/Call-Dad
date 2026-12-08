@@ -666,6 +666,11 @@ state is `blueprints/CURRENT_STATE.md`; the short version is at the top of this 
 
 ---
 
+## Decisions closed 2026-12-08 (M-33) — dispositions, history preserved above
+
+- **D7 CLOSED — ML Kit kept.** RULES.md:168 records it: ML Kit phone-home ACCEPTED, operator sign-off 2026-09-30 (K9 CLOSED). The operator weighed ML Kit against ZXing-only decode and chose ML Kit; pairing already falls back to ZXing if the module is missing.
+- **D8 CLOSED — TURN provider decided.** RULES.md:169 records it: TURN relay ACCEPTED, operator sign-off 2026-09-30 (K8 CLOSED); the default relay is Open Relay. Short-lived credential issuing was NOT part of that decision — it lives under M-04, not a new D-number.
+
 ## Where we are (2026-09-19, operator UX confusion — "no home", grid unseen)
 
 - **Operator report:** only ever sees grey QA card → overlay → Answer → 15s → NOT_FOUND error → Retry ("Ready") / Hang-up (back). Never mentions the 4 colored Home cards — UNCONFIRMED whether the 2x2 grid renders on their build. "Home" jargon retired; describing screens by visible text from now on.
@@ -762,10 +767,8 @@ state is `blueprints/CURRENT_STATE.md`; the short version is at the top of this 
 ## Open decisions
 
 - **D6:** Ratify RULES §1.7a (Firebase/WebRTC/anonymous auth as shipped), or order a return to the LAN plan. Owner: operator.
-- **D7:** ML Kit keep vs ZXing-only (K9). Owner: operator.
-- **D8:** TURN provider + credential issuing (K8). Owner: operator + Gemini.
 - **D9:** The comments law (RULES §2.2) vs the codebase's rationale comments (about 850 lines, all Genesis headers present): loosen the law to allow short why-comments, or schedule a strip pass. Owner: operator.
-- **Closed:** D1 (app name "Call of Daddy"), D2 (ADR-001), D3 (ADR-002), D4 (ADR-005), D5 (repo on GitHub).
+- **Closed:** D1 (app name "Call of Daddy"), D2 (ADR-001), D3 (ADR-002), D4 (ADR-005), D5 (repo on GitHub), D7 (ML Kit kept — RULES.md:168, operator sign-off 2026-09-30, K9 CLOSED), D8 (TURN provider decided — RULES.md:169, Open Relay default, operator sign-off 2026-09-30, K8 CLOSED; short-lived credential issuing is NOT covered by that decision and lives under M-04, not a new D-number).
 
 ## Toolchain notes (2026-09-19, verified read-only)
 
