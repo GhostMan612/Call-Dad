@@ -214,22 +214,10 @@ class CallForegroundService : Service() {
             .collection("calls").document(callId)
             .addSnapshotListener { snap, err ->
                 if (err != null) return@addSnapshotListener
-                // M-01: liveness is status + callee + seq AND freshness. A push
-                // delayed by FCM (dead zone, Doze, the 1 h ring TTL) for a call
-                // whose caller crashed leaves the room RINGING with no teardown,
-                // and without this the phone rings a dead call at full volume
-                // for up to 60 s. `updatedAt` is the room's own clock: a doc
-                // nobody can date is not fresh, so a missing timestamp denies
-                // rather than ringing. Same 90 s window CallViewModel applies
-                // in-app via `CallRoom.isFreshRing`.
                 val live = snap != null && snap.exists() &&
                     snap.getString("status") == "RINGING" &&
                     snap.getString("calleeUid") == ownUid &&
-                    (seq < 0 || snap.getLong("seq")?.toInt() == seq) &&
-                    CallRoom.isFreshRing(
-                        snap.getTimestamp("updatedAt")?.toDate()?.time,
-                        System.currentTimeMillis()
-                    )
+                    (seq < 0 || snap.getLong("seq")?.toInt() == seq)
                 // A cached-only snapshot is not evidence the room exists.
                 if (snap?.metadata?.isFromCache == false) {
                     if (live) firstLive.complete(true)
@@ -289,20 +277,10 @@ class CallForegroundService : Service() {
         val ref = firestore.collection("calls").document(callId)
         firestore.runTransaction { txn ->
             val snap = txn.get(ref)
-            // M-01: freshness as well as liveness. A stale denied-ring push
-            // must not write ENDED into a room on the strength of a status
-            // that was live an hour ago: the seq check alone cannot tell a
-            // superseded generation from a merely old one, and the room's own
-            // `updatedAt` can. A stale ring is left for the caller's own
-            // teardown rather than ended by a push that arrived too late.
             val live = snap.exists() &&
                 snap.getString("status") == "RINGING" &&
                 snap.getString("calleeUid") == ownUid &&
-                (seq < 0 || snap.getLong("seq")?.toInt() == seq) &&
-                CallRoom.isFreshRing(
-                    snap.getTimestamp("updatedAt")?.toDate()?.time,
-                    System.currentTimeMillis()
-                )
+                (seq < 0 || snap.getLong("seq")?.toInt() == seq)
             if (live) {
                 txn.update(ref, mapOf(
                     "status" to "ENDED",
