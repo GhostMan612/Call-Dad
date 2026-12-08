@@ -97,7 +97,7 @@
 - [x] kid-UX audit sheet + `KidUxAuditTest` (12 criteria, machine/HUMAN split)
 - [x] Release-signing plan (`docs/release-signing.md`, `signingConfigs`, proguard stub)
 - [x] Missed-call callback card + call log (ADR-018: DataStore, not Room)
-- [ ] v0.1 device proof on Moto G + BLU View 5 (human) — the remaining BP-05 gate
+- [ ] v0.1 device proof on Moto G + Q8K tablet (human) — the remaining BP-05 gate
 
 ## Contracts 2–6 — Signaling rebuild → pairing → reliability (landed 2026-09-21/22, pushed)
 - [x] C2&3: 7-state CallState + per-call rooms + topic wakeup + wakelock + strings (Mama/Dad)

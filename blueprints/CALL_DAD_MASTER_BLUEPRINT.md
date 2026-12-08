@@ -39,7 +39,7 @@ Kid-safe native Android app. Kid device: one giant **Call Dad** button + photo b
 
 - Allowlist-only, pair-scoped rooms only. **SUPERSEDED: the signed consent cert with an `expires` field is not what shipped** — ADR-017 replaced it with fail-closed per-scope grants (`CALL`/`PTT`/`TEXT`/`PHOTO`/`VOICE`) in the pair room, where absence DENIES and revocation is an append-only seq range.
 - Keys: **no SQLCipher passphrase, no `MemoryScrubber` — neither is in the build.** WebRTC's DTLS-SRTP covers the media path (ADR-005); Keystore non-exportable keys are used for the signing key. Parent approval for contact-add is the `ParentGate` grown-ups gate, not a `DualKeyGate`.
-- Redaction: chat/PTT/photo/telemetry never leave device to any hub/cloud without explicit parent opt-in.
+- Redaction: chat/PTT/photo/telemetry never leave device to any hub/cloud without explicit parent opt-in. **[NEGATED at head 2026-12-07 — audit M-28: the shipped design writes chat to `calls/{room}/chat/`, photos to `calls/{room}/photos/` and voice clips to `calls/{room}/ptt/` with no parent opt-in, no setting, and no disclosure (RULES.md §1.7a); `SPEC_SHEET.json` records §4 'Chat/voice/photo stay on-device' as deliberately NOT met.]**
 
 ## 6. UX law (see docs/kid-safe-ux.md)
 

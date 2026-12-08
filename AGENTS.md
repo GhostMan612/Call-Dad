@@ -96,7 +96,7 @@ C:\android\sdk\platform-tools\adb.exe shell getprop ro.build.version.sdk
 - Python: `C:\venv-hub\venv\Scripts\python.exe` — use as-is. Isolated lane: `C:\venv-hub\call-dad\`.
 - Android SDK `C:\android\sdk`; Studio `C:\android\Android Studio` (JBR). JVM 17 toolchain.
 - **Toolchain truth is `gradle/libs.versions.toml`** (ADR-004): AGP 8.7.2 / Kotlin 2.0.21 / Gradle 8.13 / compileSdk 35 / targetSdk 35 / minSdk 26 / Compose BOM 2024.10.01 / Firebase BOM 34.19.0 / stream-webrtc-android 1.3.10 / CameraX 1.4.2 / ML Kit barcode 18.3.1 / ZXing 3.5.3 / DataStore 1.1.1. No Hilt, Room, SQLCipher, OkHttp or Concentus in the build.
-- Devices: Moto G 2025 (primary) + BLU View 5.
+- Devices: Moto G 2025 (parent, primary) + Q8K tablet (child). BLU View 5 retired (left on vc11, out of the pair).
 - Firebase: `app/google-services.json` is gitignored and operator-placed (one merged file with both `com.calldad.parent` and `com.calldad.child` clients). TURN creds via gitignored `local.properties` (see template).
 - Keystores: debug only; never commit.
 
@@ -124,4 +124,4 @@ C:\android\sdk\platform-tools\adb.exe shell getprop ro.build.version.sdk
 - **Media:** one `WebRTCClient` per call attempt; shared EglBase owned by the ViewModel; teardown order pc → tracks → factory.
 - **Wakeup:** Cloud Function `onCallRoomWritten` → data-only FCM to `users/{calleeUid}.fcmToken` → `CallForegroundService` (foreground-first, validates against the paired room, single ringer).
 - **Pairing:** grown-ups gate → both phones show + scan QR `{v, uid, nonce}` → peer stored only after `pairings/{peerUid}` names us with the same session nonce.
-- **Consent (ADR-017):** fail-closed per-scope grants (`CALL`/`PTT`/`TEXT`/`PHOTO`/`VOICE`) live in the pair room; absence DENIES, and revocation is an append-only seq range. Checked at the point of use **and** on every feature's Firestore listener **and in `CallForegroundService`, which is the only consumer that runs when the app is not running and had no gate at all until 2026-10-02.** **vc10 — the build that sat on both phones until 2026-10-02 — enforced none of it on calling or the walkie talkie. vc11 is now built, installed to both phones, and still unwitnessed. No version of this app has ever demonstrably enforced a kill switch.**
+- **Consent (ADR-017):** fail-closed per-scope grants (`CALL`/`PTT`/`TEXT`/`PHOTO`/`VOICE`) live in the pair room; absence DENIES, and revocation is an append-only seq range. Checked at the point of use **and** on every feature's Firestore listener **and in `CallForegroundService`, which is the only consumer that runs when the app is not running and had no gate at all until 2026-10-02.** **vc10 — the build that sat on both phones until 2026-10-02 — enforced none of it on calling or the walkie talkie. vc11 is now built, installed to both phones *(Stale at head 2026-12-07 — see `docs/REPO_STATE.md`.)*, and still unwitnessed. No version of this app has ever demonstrably enforced a kill switch.**

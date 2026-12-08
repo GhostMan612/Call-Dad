@@ -36,7 +36,7 @@
     { "id": "photo_share_chunked_verified", "status": "SHIPPED (source)", "blueprint": "BP-04" },
     { "id": "call_log", "status": "SHIPPED (source)", "note": "DataStore, NOT the Room store below — ADR-018" },
     { "id": "allowlist_parent_gate", "status": "SHIPPED" },
-    { "id": "consent_cert_kill_switch", "status": "SHIPPED + INSTALLED ON BOTH PHONES (2026-10-02), NEVER WITNESSED", "blueprint": "BP-05 §2", "decision": "ADR-017", "note": "vc11 fixes a real enforcement gap: vc10 presented 'Turn everything off' while calling, the walkie talkie (both directions) and photo/chat DOWNLOADS continued unaffected, and the parent's own grant sequence was unreadable so the button could not act. vc11 is installed and unverified -- an install is not a witness, and no version of this app has ever demonstrably enforced a kill switch." }
+    { "id": "consent_cert_kill_switch", "status": "SHIPPED IN vc11 (2026-10-02), NEVER WITNESSED", "blueprint": "BP-05 §2", "decision": "ADR-017", "note": "vc11 fixes a real enforcement gap: vc10 presented 'Turn everything off' while calling, the walkie talkie (both directions) and photo/chat DOWNLOADS continued unaffected, and the parent's own grant sequence was unreadable so the button could not act. vc11 carried the fix and was installed on both phones 2026-10-02; the fleet has since moved on (parent vc13, child Q8K vc12, NOT PAIRED) and the kill switch is still unverified on every build -- an install is not a witness, and no version of this app has ever demonstrably enforced a kill switch." }
   ],
 
   "spec_requirements_deliberately_not_met": [

@@ -27,7 +27,7 @@
 - `core/engine/consent.py` → Dad-grants-Kid `[call,text,photo]` + expiry cert; revocation = kill switch.
 - `identity_event_schemas.py` → `CONSENT_GRANTED_PAYLOAD{granter,grantee,scope,purpose,expires}` shape.
 - `.../security/HardwareKeyStore.kt + SecureStorageManager.kt + DualKeyGate.kt + BiometricAuthManager.kt + PeerAttestationPolicy.kt + AuditLogger.kt + MemoryScrubber.kt` → Keystore keys, SQLCipher wrap, parent-approves-contact, TOFU peer pin, auto-lock, key scrub.
-- `hub_sync_bridge.py` redaction posture → chat/PTT/photo never sync without parent opt-in.
+- `hub_sync_bridge.py` redaction posture → chat/PTT/photo never sync without parent opt-in. **[NEGATED at head 2026-12-07 — audit M-28: chat/photos/PTT clips live in the pair's Firestore room with no parent opt-in (RULES.md §1.7a). This file is HISTORICAL; the negation is inline because the file banner does not cover this specific claim.]**
 
 ## NOT reused
 - `mesh_sync_protocols.sh` (git/rsync backup only, not realtime) — ignore for calls.

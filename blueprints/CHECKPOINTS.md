@@ -4,8 +4,9 @@
 >
 > **"Device-proven" in this file means proven under the build named in the same
 > row** — in practice vc5, vc6 or vc7, all superseded. No `SPEC_SHEET` §2 feature
-> has been exercised on vc7 or on any later build, including the vc11 currently
-> installed on both phones.
+> has been exercised on any build after vc7 — the only proven E2E call is from
+> vc7 — and nothing has been witnessed on the vc11 that was installed on both
+> phones 2026-10-02 (since superseded: parent vc13, child vc12, NOT PAIRED).
 > A GREEN with no build named is a claim about a build nobody can identify, which
 > is how a four-builds-stale proof survives three audit passes.
 >
@@ -63,6 +64,7 @@
 - **G-C12 host (2026-10-01):** the CONSENT ENFORCEMENT pass. `ConsentEnforcementRegressionTest` (14 tests) pins: calling gated in both directions; an incoming ring refused *before* the phone rings, with ENDED published so the caller's phone stops too; an unknown decision denied rather than permitted; revocation ending an in-progress call; the walkie talkie gated both ways including the engine's own send path; the parent's sequence read from the grants it AUTHORED, refreshed on a cert tick rather than a scope change; and **every feature's Firestore listener gated, not just its screen**. **GREEN.**
 - **G-C13 gate integrity (2026-10-01):** the gates are now *proven* able to fail. `tools/prove_gates_bite.py` injects a **duplicated brace** into a `.kt` file — the exact shape of the `8f47512` bug — and asserts the gate goes red **via the Kotlin compiler**, then that the tree is restored byte-for-byte and green again. Verified: baseline PASS → `compileParentDebugKotlin FAILED` → restored PASS. (Its earlier version injected a literal control byte, which proved only that `verify_project.py` reads bytes and never exercised the compiler.) That earlier version found a real `0x1F` in a comment in `CallLogStore.kt` and a `0x00` + `0x1F` in `ChatText.kt`, invisible to grep, diff and review because git treats a file with a control byte as binary. **This gate exists because the `gate` tool once printed GREEN from a failing compile, and then did so again on a pushed commit.**
 - **G-C14 (2026-10-01, post-`4a5c555`):** re-ran all five suites with `--rerun-tasks` against the fixed tree. verify PASS (10 dirs + 102 files); unit **520 tests across both flavors (260 per flavor) / 0 failures**; lint **0 errors** both flavors; functions **13/13**; rules emulator **44/44**. **GREEN** — and note what it certifies: the host gates, not a build. (Superseded as a current-state row by G-ALL at `313e566`: 538 tests, after `DocTruthRegressionTest` landed.)
+- **R2-M-22–M-30 (2026-12-08):** doc-drift leftovers (audit M-23/M-26/M-27/M-28/M-29/M-30 — M-22, M-24 and M-25 were already covered by open draft PRs #17 and #39, and are NOT re-done here). Fleet staleness rewritten to truth at head (source vc13/0.3.3; parent Moto G 2025 on vc13; child Q8K tablet on vc12, fresh install, NOT PAIRED; BLU View 5 retired on vc11) in README:11, AGENTS:99, RULES:122/126, CHECKLIST:100, SPEC_SHEET.json:39, kid-safe-ux, device-profiles:8; historical install claims annotated stale (AGENTS:127, RULES:155, SESSION_HANDOFF:106, GEMINI_HANDOFF:11) in #17's style. The 'No §2 feature on hardware' absolute qualified to 'on any build after vc7' (README:57, SESSION_HANDOFF:95, CHECKPOINTS:7, device-profiles:16). device-profiles pairing contradiction resolved: the `-r` 'no re-pair needed' bullet was the retired BLU's install, and pairing MUST be redone for the Q8K. Privacy lines negated inline (MASTER_BLUEPRINT:42, reuse-map:30, firebase-firestore-plan:14): chat/photos/PTT live in the pair's Firestore room with no parent opt-in (RULES §1.7a). Last-gates Frankenstein row restored to its dated run (538/269 + 44/44 at `313e566`, 2026-10-01); CURRENT_STATE:140 and firebase-firestore-plan 44→49. q8k parent install line updated to vc13. No count changes — docs only.
 
 ## Rules that gate the rules
 

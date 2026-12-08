@@ -158,7 +158,7 @@ and third got shipped. `KidNamesRegressionTest` pins the *mapping* rather than t
 strings, so a new screen that names the peer cannot silently invent a fourth one.
 
 **The pair is being re-formed.** The Q8K replaces the retired BLU View 5 as the
-child; Moto G 2025 (parent, `0.3.2-parent`, installed 16:39:00) is unchanged.
+child; Moto G 2025 (parent) has since moved to `vc13 / 0.3.3` (installed 2026-10-04 15:01:20) — the `0.3.2-parent` install of 16:39:00 is superseded.
 The Q8K will generate a NEW uid, so the room becomes a new `calls/{Q8K_MOTO}` and
 the QR must be re-scanned from parent to child. The Moto's peer store still holds
 the retired BLU's uid; a stale room will simply never connect.

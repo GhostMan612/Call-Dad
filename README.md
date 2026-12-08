@@ -8,7 +8,7 @@ Simple, kid-safe Android app for a 6-year-old girl to reach her dad (operator):
 - Calls: WebRTC video (stream-webrtc-android), Firestore signaling in a room only the two paired phones can touch, FCM push to wake the callee's phone (ADR-002/005/015). Anonymous Firebase auth; no analytics, no ads.
 - Pairing: the grown-ups gate, then both phones scan each other's QR code.
 - `app/google-services.json` is operator-placed and gitignored.
-- Targets: Moto G 2025 (primary truth device) + BLU View 5. Emulator ≠ device.
+- Targets: Moto G 2025 (parent, primary truth device) + Q8K tablet (child). BLU View 5 retired (left on vc11, out of the pair). Emulator ≠ device.
 
 ## Cold start (every session, in order)
 
@@ -54,6 +54,6 @@ Handoff files (`SESSION_HANDOFF.md`, `blueprints/CURRENT_STATE.md`) must stay Ge
 - Host gates green: verify PASS · unit **580 (290 per flavor) / 0 failures** · lint **0 errors** · functions **13/13** · rules emulator **49/49**.
 - **The build gate passed too, for the first time in this project's history:** `clean assembleParentDebug assembleChildDebug` BUILD SUCCESSFUL, 77 tasks, **77 executed, 0 from cache** (`--no-build-cache`, so the Kotlin compiler genuinely ran). `8f47512` was pushed to `origin/main` with a duplicated brace and the host gate printed GREEN on it; `e0cb047` is the first commit proven to compile by the compiler rather than merely green.
 - **Two things none of that tells you:**
-  1. **No `SPEC_SHEET` §2 feature has ever been exercised on hardware.** Not one call, text, photo, consent grant or ICE restart on vc11. The only proven E2E call is from vc7. An install is not a witness.
+  1. **No `SPEC_SHEET` §2 feature has ever been exercised on hardware on any build after vc7.** Not one call, text, photo, consent grant or ICE restart on vc11, vc12 or vc13. The only proven E2E call is from vc7. An install is not a witness.
   2. **No version of this app has ever demonstrably enforced a parental kill switch.** vc10 — which was on both phones until 2026-10-02 — presented "Turn everything off" while calling, the walkie talkie and photo/chat downloads continued unaffected. Fixed in vc11, **installed, still unverified**.
 - Next: the operator runs the witness matrix (`SESSION_HANDOFF.md`) — the last item of which is the kill switch end to end, which no one has ever watched work.

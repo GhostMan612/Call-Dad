@@ -95,7 +95,7 @@ so `assembleParentDebug` is the only thing that has ever caught that class, and
 `tools/prove_gates_bite.py` now asserts the gate goes red on one via the compiler.
 
 - `tools/verify_project.py`: PASS (10 dirs + 102 files, includes the control-byte ban).
-- `:app:testParentDebugUnitTest :app:testChildDebugUnitTest`: **290 tests per flavor / 580 across both, 0 failures**.
+- `:app:testParentDebugUnitTest :app:testChildDebugUnitTest`: **269 tests per flavor / 538 across both, 0 failures**.
 - `:app:lintParentDebug :app:lintChildDebug`: PASS, **0 errors** both flavors.
 - `node --test functions/*.test.js`: PASS, **13/13** (6 ring + 7 clip).
 - **Firestore rules emulator: 44/44**, including the chat, photo, consent,
@@ -137,7 +137,7 @@ than merely green.
    the `isGrantor` derivation in `ConsentStore`, because the rules make a
    self-named grant impossible and a naive gate would lock the parent out of the
    app they are configuring.
-2. **The rules are live but unwitnessed.** Deployed 2026-10-01 and 44/44 on the
+2. **The rules are live but unwitnessed.** Deployed 2026-10-01 and 49/49 on the
    emulator, but no phone has executed a single chat write, a photo transfer, a
    consent grant, or an ICE restart against them.
 3. **The build that sat on both phones until 2026-10-02 was vc10, and vc10 lies
