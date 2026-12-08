@@ -38,8 +38,19 @@ import subprocess
 import sys
 import time
 
-ROOT = r"C:\Call-Dad"
-PY = r"C:\venv-hub\venv\Scripts\python.exe"
+import os
+from pathlib import Path
+
+# Resolved from this file's own location, not a hardcoded drive path:
+# the previous version only ran from C:\Call-Dad with a venv at a fixed
+# path. CALLDAD_ROOT / CALLDAD_PYTHON override, for a lane that keeps
+# the repo or the venv somewhere else.
+ROOT = Path(os.environ.get("CALLDAD_ROOT") or Path(__file__).resolve().parents[1])
+PY = os.environ.get("CALLDAD_PYTHON") or sys.executable
+GRADLE = "gradlew.bat" if (ROOT / "gradlew.bat").exists() else "gradlew"
+# Documented Android Studio jbr (see .opencode/tools/gate.ts); JAVA_HOME
+# or CALLDAD_JBR wins when set.
+JBR_DEFAULT = r"C:\android\Android Studio\jbr"
 
 # A small, harmless, well-tested file. Editing a leaf keeps the blast radius of a
 # failed restore obvious.
@@ -52,42 +63,101 @@ INJECT = "}\n"
 
 
 def run_gate():
-    """The full standing gate: verify + unit + lint, exactly as the lane runs it.
+    """The full standing gate, exactly as the lane runs it.
 
-    Deliberately NOT the `gate` TOOL. That tool is a TypeScript wrapper whose own
-    caching behaviour is one of the things under suspicion (see the module
-    docstring), so proving *it* bites is a separate experiment. This proves the
-    underlying commands bite, which is the thing a reader actually cares about.
+    verify + unit + lint + functions + rules + config — the same set the
+    `gate` tool runs for 'all' (see .opencode/tools/gate.ts). The previous
+    version of this function ran verify + unit only while its docstring
+    claimed "verify + unit + lint, exactly as the lane runs it": a gate that
+    can go red in lint, functions, rules or config was being "proven" by a
+    script that never ran those steps.
+
+    Deliberately NOT the `gate` TOOL. That tool is a TypeScript wrapper whose
+    own caching behaviour is one of the things under suspicion (see the module
+    docstring), so proving *it* bites is a separate experiment. This proves
+    the underlying commands bite, which is the thing a reader actually cares
+    about.
+
+    Returns a dict: step name -> (returncode, combined output). A step that
+    cannot run at all (no JVM for the rules emulator, no node) returns
+    code 2 with the reason in its output, so a missing gate reads as a
+    failed baseline, never as a pass.
     """
-    verify = subprocess.run([PY, "tools/verify_project.py"], cwd=ROOT,
-                            capture_output=True, text=True)
-    unit = subprocess.run(
-        [r".\gradlew.bat", ":app:testParentDebugUnitTest",
-         ":app:testChildDebugUnitTest", "--no-daemon", "--console=plain"],
-        cwd=ROOT, capture_output=True, text=True, timeout=3600)
-    return verify.returncode, unit.returncode, verify.stdout, unit.stdout
+    results = {}
+
+    def run_step(name, argv, timeout, env=None, cwd=None):
+        merged_env = dict(os.environ)
+        if env:
+            merged_env.update(env)
+        try:
+            proc = subprocess.run(
+                argv, cwd=cwd or ROOT, capture_output=True, text=True,
+                timeout=timeout, env=merged_env,
+            )
+            results[name] = (proc.returncode, proc.stdout + "\n" + proc.stderr)
+        except FileNotFoundError as exc:
+            results[name] = (2, "cannot run %s: %s" % (" ".join(argv), exc))
+        except subprocess.TimeoutExpired:
+            results[name] = (2, "%s timed out after %ds" % (name, timeout))
+
+    run_step("verify", [PY, "tools/verify_project.py"], 180)
+    run_step("unit", [GRADLE, ":app:testParentDebugUnitTest",
+                      ":app:testChildDebugUnitTest",
+                      "--no-daemon", "--console=plain"], 3600)
+    run_step("lint", [GRADLE, ":app:lintParentDebug", ":app:lintChildDebug",
+                      "--no-daemon", "--console=plain"], 3600)
+    # Explicit file list, not `node --test functions/`. The directory form
+    # treats the directory as a test file on node v24 and fails, and an
+    # omitted file is a silently unrun suite (ring + clip was 13 tests;
+    # push.test.js makes 17).
+    run_step("functions", ["node", "--test",
+                           "functions/ring.test.js", "functions/clip.test.js",
+                           "functions/push.test.js"], 300)
+    # The rules emulator needs a JVM. JAVA_HOME (or CALLDAD_JBR) wins; the
+    # documented Android Studio jbr is the fallback; without either the
+    # step fails the baseline loudly instead of being skipped quietly —
+    # the rules are the app's security boundary, not optional decoration.
+    jbr = os.environ.get("CALLDAD_JBR") or os.environ.get("JAVA_HOME") or JBR_DEFAULT
+    if jbr and Path(jbr).is_dir():
+        rules_env = dict(os.environ)
+        rules_env["JAVA_HOME"] = jbr
+        rules_env["Path"] = str(Path(jbr) / "bin") + ";" + rules_env.get("Path", "")
+        run_step("rules", ["npx", "firebase", "emulators:exec", "--only",
+                           "firestore", "--project", "demo-calldad",
+                           '"node --test tools/rules-test/rules.test.js"'],
+                 900, env=rules_env)
+    else:
+        results["rules"] = (
+            2, "no JVM found (set JAVA_HOME or CALLDAD_JBR to the Android "
+            "Studio jbr, e.g. %s) — the rules emulator cannot run, so the "
+            "baseline is not green" % JBR_DEFAULT)
+    run_step("config", [PY, "tools/validate_opencode_config.py"], 180)
+    return results
 
 
-def brief(label, verify_rc, unit_rc, verify_out):
-    status = "GATE PASS" if (verify_rc == 0 and unit_rc == 0) else "GATE FAIL"
-    print("  %-28s verify=%d unit=%d  -> %s" % (label, verify_rc, unit_rc, status))
-    for line in verify_out.splitlines():
+def brief(label, results):
+    """One line per step, then the failing lines of verify's own output."""
+    failed = [name for name, (rc, _) in results.items() if rc != 0]
+    status = "GATE PASS" if not failed else "GATE FAIL (%s)" % ", ".join(failed)
+    summary = "  ".join("%s=%d" % (name, rc) for name, (rc, _) in results.items())
+    print("  %-28s %s  -> %s" % (label, summary, status))
+    for line in results["verify"][1].splitlines():
         if line.strip().startswith("-"):
             print("      %s" % line.strip())
 
 
 def main():
-    target = "%s\\%s" % (ROOT, TARGET.replace("/", "\\"))
+    target = ROOT / TARGET
     with open(target, "rb") as fh:
         original = fh.read()
 
     print("baseline (this takes a couple of minutes):")
-    v_rc, u_rc, v_out, _ = run_gate()
-    if v_rc != 0 or u_rc != 0:
+    baseline = run_gate()
+    if any(rc != 0 for rc, _ in baseline.values()):
         print("BASELINE IS ALREADY FAILING -- fix that before trusting this proof:")
-        brief("baseline", v_rc, u_rc, v_out)
+        brief("baseline", baseline)
         return 1
-    brief("baseline", v_rc, u_rc, v_out)
+    brief("baseline", baseline)
 
     print("\ninjecting a DUPLICATED BRACE into %s:" % TARGET)
     print("    this is a brace-balance error, not a missing import -- a missing")
@@ -96,8 +166,9 @@ def main():
         with open(target, "wb") as fh:
             fh.write(INJECT.encode("ascii") + original)
 
-        v_rc, u_rc, v_out, u_out = run_gate()
-        brief("injected", v_rc, u_rc, v_out)
+        injected = run_gate()
+        brief("injected", injected)
+        u_rc, u_out = injected["unit"]
 
         if u_rc == 0:
             print("\nPROOF FAILED: the unit gate passed a tree that does not compile.")
@@ -131,9 +202,9 @@ def main():
             fh.write(original)
         time.sleep(0.5)
 
-    v_rc, u_rc, v_out, _ = run_gate()
-    brief("restored", v_rc, u_rc, v_out)
-    if v_rc != 0 or u_rc != 0:
+    restored = run_gate()
+    brief("restored", restored)
+    if any(rc != 0 for rc, _ in restored.values()):
         print("\nPROOF FAILED: gate did not return to green after restore.")
         return 1
     with open(target, "rb") as fh:
