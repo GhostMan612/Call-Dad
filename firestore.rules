@@ -109,7 +109,16 @@ service cloud.firestore {
                       && request.resource.data.from == request.auth.uid
                       && request.resource.data.audio is bytes
                       && request.resource.data.audio.size() <= 200000
+                      // m-13: durationMs is a RANGE, not just an int. It used
+                      // to be `is int` only, so a negative or multi-hour
+                      // duration was a well-formed clip by the rules (clip.js
+                      // rejects <= 0 for the *push*, but the document itself
+                      // persisted). The client caps clips at 15 s
+                      // (VoiceClipPttEngine.MAX_CLIP_MS), so the rules admit
+                      // exactly that range and nothing else.
                       && request.resource.data.durationMs is int
+                      && request.resource.data.durationMs >= 1
+                      && request.resource.data.durationMs <= 15000
                       && request.resource.data.createdAt == request.time
                       && request.resource.data.keys().hasOnly(
                            ['from', 'audio', 'durationMs', 'createdAt']);
