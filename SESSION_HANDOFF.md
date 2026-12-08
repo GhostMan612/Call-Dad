@@ -38,7 +38,7 @@ is at **`versionCode 13` / `0.3.3`** — the NAMES pass.
 run. The vc13 child APK is **built, fingerprinted and waiting** — replug the
 tablet and install it, nothing else. One flavor per device, no crossed install.
 
-**vc13 is one commit ahead of both devices, and that gap is the point: vc12 says
+**vc13 is one commit ahead of the child device only — the parent is already on vc13 — and that gap is the point: vc12 says
 "Mama is calling".** Three peer-naming defects, all found by the operator looking
 at a screen with every host suite green: the child app announced "Mama is
 calling"; the walkie talkie hardcoded "Dad will hear it right away" on BOTH
@@ -92,8 +92,8 @@ about behaviour.** Zero features have been exercised by a human on any build
 after vc7, and the parental kill switch is still unwitnessed — which is the whole
 point of the next section.
 
-Nothing in §2 has been exercised on hardware. Not one call, text, photo, consent
-grant or ICE restart has run against any build. Every feature row is
+Nothing in §2 has been exercised on hardware on any build after vc7. Not one call, text, photo, consent
+grant or ICE restart has run against any build after vc7. (The only proven E2E call is from vc7.) Every feature row is
 **built, deployed, installed, and untested** — the gap is witness, not code.
 
 **The build that was installed had a parental kill switch that enforced nothing.**
@@ -104,7 +104,7 @@ parent's phone, so the button could not act there at all. Calling and the walkie
 talkie are the two OLDEST features in the app — they predate the consent model,
 so nobody went back. Fixed in vc11, pinned by
 `ConsentEnforcementRegressionTest`, and **installed on both phones as of
-2026-10-02 — still unwitnessed.** No consent behaviour on a device means anything
+2026-10-02 *(Stale at head 2026-12-07 — see `docs/REPO_STATE.md`.)* — still unwitnessed.** No consent behaviour on a device means anything
 until a human checks it.
 
 ### `origin/main` shipped a tree that did not compile — and the gate said GREEN

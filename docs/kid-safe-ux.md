@@ -32,8 +32,7 @@ class of invented pass this repo keeps catching.
 
 ### Known gaps this sheet is recording rather than hiding
 
-- **Nothing in this sheet has been re-witnessed on a device since 2026-09-30.** Both
-  phones now run **vc11 / 0.3.1** (installed 2026-10-02), which is the build these
+- **Nothing in this sheet has been re-witnessed on a device since 2026-09-30.** The machine rows below describe the **vc11 / 0.3.1** install of 2026-10-02 — superseded at head (parent Moto G 2025 on vc13, child Q8K tablet on vc12, NOT PAIRED; BLU View 5 retired) — which is the build these
   machine rows describe — but an install is not a witness, and no vc11 row has
   been checked by a human. Treat every device-dependent row as unknown.
 - **The build that was on both phones until 2026-10-02 had a parental kill switch
