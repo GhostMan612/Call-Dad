@@ -245,8 +245,27 @@ class WebRTCClient(
      * Applies the peer's SDP and, on success, drains candidates that
      * arrived before it (a candidate added before the remote description
      * is rejected by libwebrtc and would be lost for good).
+     *
+     * m-09: the [expected] role is CHECKED, not assumed. The room doc's
+     * offer/answer fields are written by the other phone, and a modified
+     * member client (or a stale doc read at the wrong moment) could hand
+     * this function an ANSWER where an OFFER belongs — or vice versa.
+     * libwebrtc would fail the set either way, but only after the wrong
+     * description had been handed to the peer connection; rejecting here,
+     * before touching it, keeps the state machine in the state its caller
+     * believes it is in, and the log names the mismatch instead of a bare
+     * "Remote description failed".
      */
-    suspend fun setRemoteDescription(remote: DomainSessionDescription): Boolean {
+    suspend fun setRemoteDescription(
+        remote: DomainSessionDescription,
+        expected: SdpType
+    ): Boolean {
+        if (remote.type != expected) {
+            WebRtcLog.transition(
+                "Remote description rejected: expected $expected, got ${remote.type}"
+            )
+            return false
+        }
         val pc = peerConnection ?: return false
         val type = when (remote.type) {
             SdpType.OFFER -> RtcSessionDescription.Type.OFFER
@@ -275,9 +294,24 @@ class WebRTCClient(
 
     fun addRemoteIceCandidate(candidate: DomainIceCandidate) {
         if (disposed) return
+        // m-09: validate before queueing. A blank sdp is not a candidate, and
+        // a candidate with NEITHER sdpMid NOR sdpMLineIndex cannot be routed
+        // to an m-line at all — the old `?: 0` silently pinned it to m-line 0,
+        // the audio line, where it could only corrupt the working path.
+        // sdpMid alone is routable (libwebrtc accepts -1 with a mid set).
+        if (candidate.sdpCandidate.isBlank()) {
+            WebRtcLog.transition("Remote ICE candidate rejected: blank sdp")
+            return
+        }
+        if (candidate.sdpMid == null && candidate.sdpMLineIndex == null) {
+            WebRtcLog.transition(
+                "Remote ICE candidate rejected: no sdpMid or sdpMLineIndex"
+            )
+            return
+        }
         val rtc = RtcIceCandidate(
             candidate.sdpMid,
-            candidate.sdpMLineIndex ?: 0,
+            candidate.sdpMLineIndex ?: -1,
             candidate.sdpCandidate
         )
         val applyNow = synchronized(remoteLock) {
