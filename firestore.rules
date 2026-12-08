@@ -38,6 +38,32 @@ service cloud.firestore {
         return data.status in ['RINGING', 'CONNECTED', 'DECLINED', 'ENDED'];
       }
 
+      // M-09: the status-transition matrix. `statusValid` alone only says
+      // the new status is a known word; it never says the MOVE is legal.
+      // ENDED -> RINGING, DECLINED -> CONNECTED and ENDED -> CONNECTED at
+      // the same seq all passed, and every DECLINED/ENDED -> RINGING flip
+      // fired a high-priority push with a 1 h TTL (ring.js treats re-entry
+      // into RINGING as a new generation) — a member could loop
+      // ENDED -> RINGING -> ENDED and ring the peer once per cycle with no
+      // seq bump, no cooldown and no new generation.
+      //
+      // Legal moves: a NEW generation (seq bump) must be a RINGING offer;
+      // within a generation, RINGING may go to CONNECTED / DECLINED /
+      // ENDED, CONNECTED may go to ENDED, and a metadata echo that keeps
+      // the same status (ICE trickle) is allowed. A terminal room
+      // (DECLINED / ENDED) never moves at the same seq — only a new
+      // generation re-rings, and that is the writer's own RINGING offer
+      // by the clause below.
+      function statusTransitionOk(oldStatus, newStatus, oldSeq, newSeq) {
+        return (newSeq > oldSeq && newStatus == 'RINGING')
+            || (newSeq == oldSeq && (
+                 oldStatus == newStatus
+                 || (oldStatus == 'RINGING'
+                     && newStatus in ['CONNECTED', 'DECLINED', 'ENDED'])
+                 || (oldStatus == 'CONNECTED' && newStatus == 'ENDED')
+               ));
+      }
+
       allow get: if isMember();
 
       // List: denied. Clients address their one room by id.
@@ -62,6 +88,10 @@ service cloud.firestore {
       allow update: if isMember()
                     && partiesValid(request.resource.data)
                     && statusValid(request.resource.data)
+                    && statusTransitionOk(resource.data.status,
+                                          request.resource.data.status,
+                                          resource.data.seq,
+                                          request.resource.data.seq)
                     && request.resource.data.seq is int
                     && request.resource.data.seq >= resource.data.seq
                     // ...and it RESETS when seq moves, because a new generation is
