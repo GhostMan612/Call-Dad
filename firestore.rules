@@ -245,6 +245,18 @@ service cloud.firestore {
       // This is what lets the signature be deferred: the room id is the two
       // UIDs, so "a member of this pair" is already established by the room
       // itself. ADR-017 records the trust-root question that remains.
+      //
+      // B-01 (2026-12-08): this function CANNOT say which member is the
+      // grown-up — it only says the grantor is the OTHER member. Either
+      // member may author a cert naming the other, so a child who authors a
+      // cert naming the parent is a valid grantor here (the KNOWN-GAP test
+      // in tools/rules-test/rules.test.js asserts exactly that). The client
+      // flavor gate (ConsentStore.isParentBuild + ConsentGate's
+      // expected-grantor check) is the current mitigation for stock builds.
+      // Closing it server-side needs a pairing-time trust root — the parent
+      // UID recorded at pairing — which is ADR-017 and Glenn's decision. Do
+      // NOT "fix" this by adding a role field any member can write; that is
+      // the same bug wearing a hat.
       match /consents/{granteeUid} {
         function grantorIsThePeer(data) {
           return data.granteeUid is string

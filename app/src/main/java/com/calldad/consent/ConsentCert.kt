@@ -192,13 +192,24 @@ object ConsentGate {
      *  6. scope absent -> SCOPE_NOT_GRANTED
      *
      * Otherwise [ConsentDecision.GRANTED].
+     *
+     * @param expectedGrantorUid when the caller knows which UID is the
+     *   grown-up (ConsentStore derives it from the build flavor until ADR-017
+     *   records the parent at pairing time), grants from any other UID are
+     *   WRONG_PARTY even when the issuer is the paired peer. B-01: without
+     *   this, the peer check alone cannot tell a parent's grant from a
+     *   child's cross-grant, and the cross-grant confers every scope on the
+     *   child's own phone. Null preserves the previous behaviour (a grant
+     *   from the paired peer is enough) for callers that do not know the
+     *   grown-up's UID.
      */
     fun forAction(
         certs: List<ConsentCert>,
         actorUid: String,
         peerUid: String,
         scope: ConsentScope,
-        nowMs: Long
+        nowMs: Long,
+        expectedGrantorUid: String? = null
     ): ConsentDecision {
         // Held by the actor, whoever issued it. Revocation and malformed
         // expiry are evaluated over this set, not over the peer-issued subset,
@@ -224,7 +235,13 @@ object ConsentGate {
             .maxOfOrNull { it.revokesGrantSeq ?: Int.MIN_VALUE }
             ?: NOTHING_CANCELLED
 
-        val valid = grants.filter { it.grantorUid == peerUid }
+        // B-01: when the caller knows the grown-up's UID, a grant must come
+        // from exactly that UID — not merely from the paired peer. The peer
+        // check alone cannot tell a parent's grant from a child's cross-grant.
+        val valid = grants.filter {
+            it.grantorUid == peerUid &&
+                (expectedGrantorUid == null || it.grantorUid == expectedGrantorUid)
+        }
         if (valid.isEmpty()) {
             return ConsentDecision.Denied(
                 if (cancelledThrough != NOTHING_CANCELLED) ConsentDenial.REVOKED

@@ -7,6 +7,7 @@
 package com.calldad.consent
 
 import android.content.Context
+import com.calldad.BuildConfig
 import com.calldad.data.session.FamilyPair
 import com.calldad.data.session.FamilySession
 import com.calldad.webrtc.WebRtcLog
@@ -97,27 +98,35 @@ class ConsentStore(
     private var authoredGrants: List<ConsentCert> = emptyList()
 
     /**
-     * True when THIS device has issued a consent cert in this room, i.e. it is
-     * the GRANTOR and therefore the grown-up.
+     * True when THIS device is the grantor and therefore the grown-up.
      *
-     * This is not a convenience — it is the only way the model works at all, and
-     * getting it wrong makes half the app unusable.
+     * The derivation is asymmetric by construction: a device that has
+     * AUTHORED a cert is the grantor and holds every scope; a device that has
+     * only ever been named as a grantee is gated by [ConsentGate]. Absence
+     * still denies — a child who was never granted holds nothing, and a
+     * parent who has never granted has not set anything up.
      *
-     * `firestore.rules` requires `grantorUid == request.auth.uid != granteeUid`,
-     * so a member can never write a grant naming THEMSELVES. `SPEC_SHEET` §4 says
-     * the consent cert is "Dad-grants-Kid", so the only cert that ever exists
-     * names the child. A gate that then requires "this device holds a cert" is a
-     * gate that permanently denies the PARENT — and the parent's Messages and
-     * Pictures screens would show "turned off right now" forever, on the one
-     * phone that is supposed to do the allowing.
-     *
-     * So the roles are asymmetric by construction and the derivation has to be
-     * too: a device that has AUTHORED a cert is the grantor and holds every
-     * scope; a device that has only ever been named as a grantee is gated by
-     * [ConsentGate]. Absence still denies — a child who was never granted holds
-     * nothing, and a parent who has never granted has not set anything up.
+     * B-01: authorship ALONE no longer makes this device the grantor. The
+     * rules (`firestore.rules`, `grantorIsThePeer`) let EITHER member author
+     * a cert naming the other, so a child who authors a cert naming the
+     * parent becomes grantor on their own phone and holds every scope — the
+     * cross-grant. Grantor-hood additionally requires [isParentBuild], the
+     * grown-up's build flavor. See also the expected-grantor check in
+     * [ConsentGate.forAction], which rejects grants not issued by the
+     * grown-up even when the issuer is the paired peer.
      */
     private var isGrantor = false
+
+    /**
+     * Whether THIS build is the grown-up's build (B-01).
+     *
+     * `BuildConfig.FLAVOR` is `"parent"` on the grown-up's build and `"child"`
+     * on the child's build (app/build.gradle.kts). This is a flavor check, not
+     * a trust root — a wrong-flavor install inverts it — but it is the only
+     * role signal the client has, and it closes the stock-build cross-grant.
+     * The server-side identity is ADR-017's trust root (Glenn's decision).
+     */
+    private val isParentBuild: Boolean = isParentFlavor(BuildConfig.FLAVOR)
 
     /**
      * Subscribes to the pair's consent docs and keeps [scopes] in step.
@@ -161,10 +170,25 @@ class ConsentStore(
         listen(pair)
     }
 
+    /**
+     * The UID a grant must come from for it to count on THIS device (B-01).
+     *
+     * On the grown-up's build this device IS the grown-up, so the expected
+     * grantor is [ownUid] — which the rules make impossible for a grant to
+     * carry, so a cross-grant authored by the child can never confer scopes
+     * here. On the child's build the grown-up is the peer, so the expected
+     * grantor is [peerUid]. This is the client-side twin of the
+     * pairing-recorded parent UID the rules cannot yet express (ADR-017 trust
+     * root, Glenn's decision).
+     */
+    private fun expectedGrantorUid(ownUid: String, peerUid: String): String =
+        if (isParentBuild) ownUid else peerUid
+
     private fun recompute() {
         val me = ownUid ?: return
         val peer = peerUid ?: return
         val now = System.currentTimeMillis()
+        val expectedGrantor = expectedGrantorUid(me, peer)
         _scopes.value = if (isGrantor) {
             // The grown-up's own device. The rules make it impossible for them to
             // hold a cert naming themselves, so gating on "do I hold a grant"
@@ -173,7 +197,9 @@ class ConsentStore(
         } else {
             val all = grants + revocations
             ConsentScope.entries
-                .filter { ConsentGate.forAction(all, me, peer, it, now).isGranted }
+                .filter {
+                    ConsentGate.forAction(all, me, peer, it, now, expectedGrantor).isGranted
+                }
                 .toSet()
         }
         // The headline decision the UI shows. CALL is the coarsest scope the app
@@ -183,7 +209,7 @@ class ConsentStore(
             ConsentDecision.Granted
         } else {
             val all = grants + revocations
-            ConsentGate.forAction(all, me, peer, ConsentScope.CALL, now)
+            ConsentGate.forAction(all, me, peer, ConsentScope.CALL, now, expectedGrantor)
         }
     }
 
@@ -222,9 +248,12 @@ class ConsentStore(
                 notifyCertsChanged()
             }
 
-        // "Have I ever issued a cert here?" — the parent/child discriminator.
-        // See [isGrantor]: the rules make a self-grant impossible, so this query
-        // is the only way the grown-up's own phone learns it is the grown-up.
+        // "Have I ever issued a cert here?" — one half of the parent/child
+        // discriminator. See [isGrantor]: the rules make a self-grant
+        // impossible, so this query is how the grown-up's own phone learns it
+        // is the grown-up. B-01: authorship alone is not enough — the other
+        // half is [isParentBuild] — so a child who authors a cert naming the
+        // parent does not become grantor on their own phone.
         authoredReg = base.whereEqualTo("grantorUid", pair.ownUid)
             .addSnapshotListener { snap, err ->
                 if (err != null || snap == null) {
@@ -242,7 +271,7 @@ class ConsentStore(
                 if (snap.metadata.isFromCache) return@addSnapshotListener
                 authoredGrants = snap.documents.mapNotNull { it.toGrant() }
                 val wasGrantor = isGrantor
-                isGrantor = snap.documents.isNotEmpty()
+                isGrantor = snap.documents.isNotEmpty() && isParentBuild
                 if (wasGrantor != isGrantor) recompute()
                 else if (isGrantor) notifyCertsChanged()
             }
@@ -281,9 +310,17 @@ class ConsentStore(
         grantSeq: Int,
         validForMs: Long = DEFAULT_VALIDITY_MS
     ): Result<Unit> = runCatching {
+        // B-01: only the grown-up's build issues grants. The ConsentScreen
+        // hides the controls on the child flavor; this is the second layer,
+        // so no child-flavor call site can write a grant even if the screen
+        // gate is bypassed.
+        require(isParentBuild) { "grants are issued from the parent-flavor build only" }
         require(scopes.isNotEmpty()) { "a grant must cover at least one scope" }
-        require(granteeUid == pair.peerUid || granteeUid == pair.ownUid) {
-            "a cert may only name a member of this pair"
+        // The grantee is always the peer: a grant naming this device itself
+        // is denied by the rules (m-23), so the client refuses it too rather
+        // than constructing a write that is guaranteed to be rejected.
+        require(granteeUid == pair.peerUid) {
+            "a cert may only name the paired peer as grantee"
         }
         require(grantSeq >= 1) { "grant seq starts at 1" }
         val now = System.currentTimeMillis()
@@ -325,8 +362,12 @@ class ConsentStore(
         granteeUid: String,
         throughGrantSeq: Int
     ): Result<Unit> = runCatching {
-        require(granteeUid == pair.peerUid || granteeUid == pair.ownUid) {
-            "a cert may only name a member of this pair"
+        // B-01: only the grown-up's build revokes, for the same reason as
+        // grant() — the kill switch must not be triggerable from the
+        // child-flavor build.
+        require(isParentBuild) { "revocations are issued from the parent-flavor build only" }
+        require(granteeUid == pair.peerUid) {
+            "a revocation may only name the paired peer as grantee"
         }
         // MUST be >= 1, not >= 0. Every real grant has grantSeq >= 1 (the rules
         // enforce the floor), so a revocation of seq 0 cancels nothing at all --
@@ -426,10 +467,11 @@ class ConsentStore(
                 ConsentDecision.Granted
             } else {
                 val all = grants + revocations
+                val me = ownUid ?: return@map ConsentDecision.Denied(ConsentDenial.NO_CERT)
+                val peer = peerUid ?: return@map ConsentDecision.Denied(ConsentDenial.NO_CERT)
                 ConsentGate.forAction(
-                    all, ownUid ?: return@map ConsentDecision.Denied(ConsentDenial.NO_CERT),
-                    peerUid ?: return@map ConsentDecision.Denied(ConsentDenial.NO_CERT),
-                    scope, System.currentTimeMillis()
+                    all, me, peer, scope, System.currentTimeMillis(),
+                    expectedGrantorUid(me, peer)
                 )
             }
         }
@@ -494,11 +536,16 @@ class ConsentStore(
             // the rules make it impossible for them to hold one naming themselves.
             // On the CALLEE side of a ring that cannot happen (a ring is always
             // for the child), so this branch is deliberately absent here: a
-            // callee is only ever the grantee.
+            // callee is only ever the grantee. B-01: the expected-grantor check
+            // below additionally requires the grant to come from the grown-up
+            // (the peer on the child flavor, this device on the parent flavor),
+            // so a cross-grant authored by the child naming the parent is
+            // WRONG_PARTY here, not a grant.
             val certs = grants.documents.mapNotNull { it.toGrant() } +
                 revocations.documents.mapNotNull { it.toRevocation() }
             ConsentGate.forAction(
-                certs, ownUid, peerUid, scope, System.currentTimeMillis()
+                certs, ownUid, peerUid, scope, System.currentTimeMillis(),
+                expectedGrantorUid(ownUid, peerUid)
             )
         } ?: run {
             // Timed out. Still denied.
@@ -549,6 +596,25 @@ class ConsentStore(
     }
 
     companion object {
+        /**
+         * The build flavor that runs on the grown-up's phone (app/build.gradle.kts:
+         * `parent` → `com.calldad.parent`, `child` → `com.calldad.child`).
+         *
+         * B-01: grantor-hood is gated on this flavor (see [isParentBuild]).
+         * A build flavor is NOT a trust root — installing the parent flavor on
+         * the child's phone would invert it, and nothing in pairing verifies
+         * flavor↔role — but it is the only role signal the client has, and it
+         * closes the stock-build cross-grant (a child passing ParentGate on the
+         * child flavor can no longer become grantor). The server-side identity
+         * (a pairing-recorded parent UID) is ADR-017's trust root and is still
+         * Glenn's decision; see the note on `grantorIsThePeer` in
+         * `firestore.rules`.
+         */
+        const val PARENT_FLAVOR = "parent"
+
+        /** Pure: which build flavor is the grown-up's build. */
+        fun isParentFlavor(flavor: String): Boolean = flavor == PARENT_FLAVOR
+
         /**
          * A grant lasts a month. Long enough that a family does not have to
          * re-authorise a routine visit; short enough that a phone left in
