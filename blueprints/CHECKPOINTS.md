@@ -73,3 +73,5 @@ The emulator suite is a **security** gate, and a security gate that skips must n
 
 Run the suite with the JVM on PATH, or it exits non-zero and looks like a pass-by-skip:
 `cd tools\rules-test; $env:JAVA_HOME="C:\android\Android Studio\jbr"; $env:Path="$env:JAVA_HOME\bin;$env:Path"; npx firebase emulators:exec --only firestore --project demo-calldad "node --test"`
+
+- **Current suite (2026-12-08, B-01 grantor-identity fix):** unit **592 across both flavors (296 per flavor) / 29 classes**. (The G-AUDIT row above still carries the older 580/290 for `c440ad4` — that row is corrected separately; see M-25.)

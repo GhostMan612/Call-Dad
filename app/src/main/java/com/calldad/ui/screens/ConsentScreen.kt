@@ -51,6 +51,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.calldad.BuildConfig
 import com.calldad.consent.ConsentScope
 import com.calldad.consent.ConsentStore
 import com.calldad.data.session.FamilyPair
@@ -68,14 +69,25 @@ data class ConsentUiState(
     val held: Set<ConsentScope> = emptySet(),
     val highestSeq: Int = 0,
     val isWorking: Boolean = false,
-    val message: String? = null
+    val message: String? = null,
+    /**
+     * Whether THIS build is the grown-up's build (B-01). The grant and
+     * revoke controls are only shown on the parent flavor; on the child
+     * flavor the screen is read-only — a child passing ParentGate must not
+     * be offered controls that would let them grant to themselves. The
+     * store enforces the same gate in [ConsentStore.grant] and
+     * [ConsentStore.revoke]; this flag is the visible layer.
+     */
+    val isParentFlavor: Boolean = false
 )
 
 class ConsentViewModel(application: Application) : AndroidViewModel(application) {
 
     private val store = ConsentStore()
 
-    private val _state = MutableStateFlow(ConsentUiState())
+    private val _state = MutableStateFlow(
+        ConsentUiState(isParentFlavor = BuildConfig.FLAVOR == ConsentStore.PARENT_FLAVOR)
+    )
     val state: StateFlow<ConsentUiState> = _state.asStateFlow()
 
     init {
@@ -203,6 +215,12 @@ private fun rememberConsentViewModel(): ConsentViewModel {
  * so a process death while on this screen restores the child to the GATE, never
  * into the controls. That was already the pattern for pairing and it is the
  * pattern here, for the same reason: the gate must not survive a restart.
+ *
+ * B-01: the gate is necessary but not sufficient — ParentGate only proves
+ * someone knows the code, not that they are the grown-up, and on the child
+ * flavor the screen is read-only even after the gate (see
+ * [ConsentUiState.isParentFlavor]). A child who passes the gate on the child
+ * flavor sees the current allowances and an explanation, never the buttons.
  *
  * ## The two-button shape is deliberate
  *
@@ -359,27 +377,41 @@ private fun ConsentContent(
                 }
             }
 
-            Button(
-                onClick = onGrant,
-                enabled = !state.isWorking,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 96.dp)
-            ) {
-                Text("Allow everything", style = MaterialTheme.typography.headlineSmall)
-            }
+            // B-01: the two buttons exist only on the grown-up's build. On the
+            // child flavor the screen is read-only — it shows what is allowed
+            // and where the controls live, and offers nothing a child could
+            // tap to grant to themselves. (The store enforces the same gate;
+            // this is the visible layer.)
+            if (state.isParentFlavor) {
+                Button(
+                    onClick = onGrant,
+                    enabled = !state.isWorking,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 96.dp)
+                ) {
+                    Text("Allow everything", style = MaterialTheme.typography.headlineSmall)
+                }
 
-            OutlinedButton(
-                onClick = onRevoke,
-                enabled = !state.isWorking,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 96.dp)
-            ) {
+                OutlinedButton(
+                    onClick = onRevoke,
+                    enabled = !state.isWorking,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 96.dp)
+                ) {
+                    Text(
+                        "Turn everything off",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = HangUpRed
+                    )
+                }
+            } else {
                 Text(
-                    "Turn everything off",
-                    style = MaterialTheme.typography.headlineSmall,
-                    color = HangUpRed
+                    text = "These controls live on the grown-up's phone. " +
+                        "This device can show what is allowed, but it cannot " +
+                        "grant or revoke allowances.",
+                    style = MaterialTheme.typography.titleMedium
                 )
             }
         }
