@@ -26,6 +26,7 @@ import com.google.firebase.firestore.Query
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -75,7 +76,16 @@ class VoiceClipPttEngine(
     private var pairJob: Job? = null
     private var registration: ListenerRegistration? = null
     private val seenClips = mutableSetOf<String>()
-    private val playQueue = Channel<Clip>(Channel.UNLIMITED)
+    private var lastListenedRoomId: String? = null
+    // m-04: BOUNDED. An UNLIMITED channel let a revoked phone queue voice clips
+    // without end (each up to MAX_CLIP_BYTES) while the player waited out the
+    // gate — unbounded memory for messages nobody may ever hear. 16 clips x
+    // 200KB ≈ 3.2MB worst case; when full the OLDEST buffered clip is dropped
+    // (it stays in Firestore — see the PR body).
+    private val playQueue = Channel<Clip>(
+        capacity = MAX_QUEUED_CLIPS,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
     private var playerJob: Job? = null
     private var player: MediaPlayer? = null
     private var interruptPlayback: (() -> Unit)? = null
@@ -134,7 +144,13 @@ class VoiceClipPttEngine(
      * sitting on disk ready to upload.
      */
     fun setInboundAllowed(allowed: Boolean) {
+        val wasAllowed = inboundAllowed
         inboundAllowed = allowed
+        // Re-attach on re-allow: clips that arrived while revoked were skipped
+        // WITHOUT being marked seen (see the per-event gate below), so the
+        // fresh snapshot sweeps them. Without this the re-allowed phone would
+        // never hear the words sent in between.
+        if (allowed && !wasAllowed) listenForClips(pair)
     }
 
 /** A live video call owns the audio: clips wait until it ends. */
@@ -343,7 +359,14 @@ class VoiceClipPttEngine(
     private fun listenForClips(p: FamilyPair?) {
         registration?.remove()
         registration = null
-        seenClips.clear()
+        // m-04: clear the seen set ONLY when the room changes. Clearing it on
+        // every attach let a re-attach re-queue clips already buffered or
+        // already played — and, combined with the per-event gate below, would
+        // re-queue a clip the player had already dropped.
+        if (p?.roomId != lastListenedRoomId) {
+            seenClips.clear()
+            lastListenedRoomId = p?.roomId
+        }
         if (p == null) return
         // Revocation can land while the listener is already attached, so the gate
         // is honoured here as well as in [setInboundAllowed]. Without this, a live
@@ -368,6 +391,12 @@ class VoiceClipPttEngine(
                     val doc = change.document
                     if (doc.metadata.hasPendingWrites()) continue
                     if (doc.getString("from") != p.peerUid) continue
+                    // m-04: per-event gate, not just at attach. A revocation can
+                    // land while the listener is already attached, and the
+                    // attach-time check above cannot see it — the old code kept
+                    // queueing clips straight into the player. Skip WITHOUT
+                    // marking seen, so the re-attach on re-allow sweeps the clip.
+                    if (!inboundAllowed) continue
                     if (!seenClips.add(doc.id)) continue
                     val bytes = doc.getBlob("audio")?.toBytes()
                     if (bytes != null) {
@@ -493,6 +522,14 @@ class VoiceClipPttEngine(
          */
         const val ENCODER_DRAIN_MS = 700L
         const val MAX_CLIP_BYTES = 200_000
+
+        /**
+         * Receive-queue bound (m-04). 16 clips x MAX_CLIP_BYTES ≈ 3.2MB worst
+         * case in memory; when full the oldest buffered clip is dropped. A
+         * live pair never reaches it because played clips delete immediately
+         * and the player drains as fast as clips arrive.
+         */
+        const val MAX_QUEUED_CLIPS = 16
 
         /**
          * Clips a room may hold before pruning starts, and how old the oldest
