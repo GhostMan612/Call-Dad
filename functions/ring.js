@@ -18,7 +18,12 @@ function ringTarget(callId, before, after) {
     before.seq !== seq ||
     before.status !== "RINGING";
   if (!newGeneration) return null;
-  return { calleeUid, seq: Number.isInteger(seq) ? seq : -1 };
+  // m-18: a non-integer seq is not a generation at all. The old `-1`
+  // sentinel looked like a real seq to anything downstream that compared
+  // it, and the rules already require `seq is int`, so a non-int seq means
+  // the doc was not written through the client at all. `null` says
+  // "no usable seq" instead of inventing one.
+  return { calleeUid, seq: Number.isInteger(seq) ? seq : null };
 }
 
 module.exports = { ringTarget };

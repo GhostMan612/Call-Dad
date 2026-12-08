@@ -44,6 +44,23 @@ async function seed(data) {
   });
 }
 
+// B-02: a live grant naming `grantee` from `grantor`, written with the rules
+// disabled. Every test that performs a gated write expecting success seeds
+// this first — the rules now require a live grant for RINGING entry and for
+// ptt/chat/photo creates. The default scopes cover every gated write, so one
+// seed serves all of them; the scope-specific tests below seed narrower
+// grants of their own. Timestamps are explicit (not serverTimestamp) so the
+// grant has unambiguously started and not expired at write time.
+async function seedGrant(grantee = KID, grantor = DAD, scopes = ["CALL", "TEXT", "PHOTO", "PTT", "VOICE"]) {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "calls", ROOM, "consents", grantee), {
+      granteeUid: grantee, grantorUid: grantor, scopes, grantSeq: 1,
+      grantedAt: Timestamp.fromMillis(Date.now() - 1000),
+      expiresAt: Timestamp.fromMillis(Date.now() + 30 * 86_400_000),
+    });
+  });
+}
+
 test("members can pre-read a room that does not exist yet", async () => {
   await assertSucceeds(getDoc(doc(db(DAD), "calls", ROOM)));
 });
@@ -59,6 +76,7 @@ test("nobody can list rooms", async () => {
 });
 
 test("a member creates the room calling as themselves", async () => {
+  await seedGrant();
   await assertSucceeds(setDoc(doc(db(KID), "calls", ROOM), ringing(KID, DAD, 1)));
 });
 
@@ -89,6 +107,7 @@ test("parties are frozen within a generation", async () => {
 
 test("a new generation must be the writer's own RINGING offer", async () => {
   await seed({ ...ringing(KID, DAD, 1), status: "ENDED" });
+  await seedGrant();
   await assertSucceeds(setDoc(doc(db(DAD), "calls", ROOM), ringing(DAD, KID, 2)));
   await seed({ ...ringing(KID, DAD, 2), status: "ENDED" });
   await assertFails(setDoc(doc(db(DAD), "calls", ROOM), ringing(KID, DAD, 3)));
@@ -237,6 +256,7 @@ const clip = (from, size = 1000) => ({
 });
 
 test("ptt: members send, read and delete voice clips; outsiders cannot", async () => {
+  await seedGrant();
   const kidClips = collection(db(KID), "calls", ROOM, "ptt");
   const ref = await assertSucceeds(addDoc(kidClips, clip(KID)));
   await assertSucceeds(getDocs(collection(db(DAD), "calls", ROOM, "ptt")));
@@ -247,6 +267,7 @@ test("ptt: members send, read and delete voice clips; outsiders cannot", async (
 });
 
 test("ptt: no spoofed sender, no oversized clip, no extra fields, no edits", async () => {
+  await seedGrant();
   const kidClips = collection(db(KID), "calls", ROOM, "ptt");
   await assertFails(addDoc(kidClips, clip(DAD)));
   await assertFails(addDoc(kidClips, clip(KID, 250000)));
@@ -261,6 +282,7 @@ const msg = (from, body) => ({ from, body, createdAt: serverTimestamp() });
 const chatOf = (uid) => collection(db(uid), "calls", ROOM, "chat");
 
 test("chat: the pair can exchange messages; an outsider cannot read or write", async () => {
+  await seedGrant();
   const ref = await assertSucceeds(addDoc(chatOf(KID), msg(KID, "hi dad")));
   await assertSucceeds(getDocs(collection(db(DAD), "calls", ROOM, "chat")));
   await assertFails(getDocs(collection(db(EVE), "calls", ROOM, "chat")));
@@ -271,6 +293,7 @@ test("chat: the pair can exchange messages; an outsider cannot read or write", a
 });
 
 test("chat: no spoofed sender, no empty or oversized body, no extra fields", async () => {
+  await seedGrant();
   await assertFails(addDoc(chatOf(KID), msg(DAD, "impersonating dad")));
   await assertFails(addDoc(chatOf(KID), msg(KID, "")));
   await assertFails(addDoc(chatOf(KID), msg(KID, "x".repeat(501))));
@@ -285,6 +308,7 @@ test("chat: a member cannot rewrite what a message says (BP-05 no-words-they-did
   // other party, so an editable body means the app can be made to show a child
   // words the grown-up did not send -- or to edit the child's own words into
   // something they never said.
+  await seedGrant();
   const ref = await addDoc(chatOf(KID), msg(KID, "original"));
   await assertFails(updateDoc(ref, { body: "rewritten" }));
   await assertFails(updateDoc(ref, { from: DAD }));
@@ -292,6 +316,7 @@ test("chat: a member cannot rewrite what a message says (BP-05 no-words-they-did
 });
 
 test("chat: receipts advance for either member, and only receipts", async () => {
+  await seedGrant();
   const ref = await addDoc(chatOf(DAD), msg(DAD, "call me when you land"));
   // The receiver stamps delivered; the sender later stamps nothing. Both are
   // members and both directions must work, so a receipt never gets stuck.
@@ -317,6 +342,7 @@ const chunkDoc = (from, index, size = 128000) => ({
 const photosOf = (uid) => collection(db(uid), "calls", ROOM, "photos");
 
 test("photos: a member shares, the pair reads, an outsider cannot", async () => {
+  await seedGrant();
   const ref = await assertSucceeds(addDoc(photosOf(KID), photoMeta(KID)));
   await assertSucceeds(getDocs(collection(db(DAD), "calls", ROOM, "photos")));
   await assertFails(getDocs(collection(db(EVE), "calls", ROOM, "photos")));
@@ -325,6 +351,7 @@ test("photos: a member shares, the pair reads, an outsider cannot", async () => 
 });
 
 test("photos: chunks must be indexed, bounded, and cannot lie about their index", async () => {
+  await seedGrant();
   const ref = await addDoc(photosOf(KID), photoMeta(KID));
   const chunks = collection(db(KID), "calls", ROOM, "photos", ref.id, "chunks");
   await assertSucceeds(setDoc(doc(chunks, "0000"), chunkDoc(KID, 0)));
@@ -337,6 +364,7 @@ test("photos: chunks must be indexed, bounded, and cannot lie about their index"
 
 test("photos: metadata is immutable, so a digest cannot be swapped after the fact", async () => {
   // Otherwise a failed or truncated transfer can be made to look verified.
+  await seedGrant();
   const ref = await addDoc(photosOf(KID), photoMeta(KID));
   await assertFails(updateDoc(ref, { sha256: "b".repeat(64) }));
   await assertFails(updateDoc(ref, { totalBytes: 1 }));
@@ -344,6 +372,10 @@ test("photos: metadata is immutable, so a digest cannot be swapped after the fac
 });
 
 test("photos: oversize totals, bad mime, and a malformed digest are refused", async () => {
+  // assertFails-only, but seeded so each failure is attributable to the
+  // intended check (oversize/mime/digest/spoof) rather than to the missing
+  // PHOTO grant.
+  await seedGrant();
   await assertFails(addDoc(photosOf(KID), photoMeta(KID, 900000)));
   await assertFails(addDoc(photosOf(KID), photoMeta(KID, 300000, 64)));
   await assertFails(addDoc(photosOf(KID), { ...photoMeta(KID), mime: "image/png" }));
@@ -609,7 +641,11 @@ test("photos: a chunk index is bounded, so the chunk COUNT is bounded", async ()
   // Chunks with no manifest yet: the real send order, so this must WORK.
   await assertSucceeds(setDoc(doc(chunksOf(KID, "P1"), "0000"), chunk(KID, 0)));
   await assertSucceeds(setDoc(doc(chunksOf(KID, "P1"), "0001"), chunk(KID, 1)));
-  // The manifest then lands, as the real client writes it.
+  // The manifest then lands, as the real client writes it — and it needs
+  // the PHOTO grant (B-02). Chunks themselves are ungated: they are useless
+  // without a manifest, and gating each of the 32 chunk writes would cost
+  // two extra doc reads per chunk for no additional safety.
+  await seedGrant();
   await assertSucceeds(setDoc(doc(db(KID), "calls", ROOM, "photos", "P1"), manifest(KID, 2)));
   // Past the ceiling: refused even though every individual field is in bounds.
   await assertFails(setDoc(doc(chunksOf(KID, "P1"), "0032"), chunk(KID, 32)));
@@ -634,6 +670,7 @@ test("photos: a chunk index is bounded, so the chunk COUNT is bounded", async ()
 test("renegotiation: the round RESETS when a new generation (higher seq) is published", async () => {
   // Call #1 ran two restarts, so the room doc carries round 2 at seq 1.
   await seed({ ...ringing(KID, DAD, 1), status: "CONNECTED", negotiationRound: 2 });
+  await seedGrant();
   // Call #2: a fresh offer at seq 2. The round must be allowed to start again
   // from 0/1, or ICE restart is dead for the rest of this pairing's life.
   await assertSucceeds(setDoc(doc(db(KID), "calls", ROOM), {
@@ -681,4 +718,73 @@ test("consent: a member cannot overwrite a peer's existing grant to seize the ro
     grantDoc(DAD, KID, ["CALL"], 2)));
   // And nobody can list the users collection, where fcmTokens live.
   await assertFails(getDocs(collection(db(EVE), "users")));
+});
+
+// ---------------------------------------------------------------------------
+// B-02 (2026-12-08) — the room write itself is consent-gated, and the push
+// path checks consent (including revocations) in functions/consent.js.
+// ---------------------------------------------------------------------------
+
+test("consent-gate: a room cannot enter RINGING without a live CALL grant", async () => {
+  // No grant at all: the create is denied, not merely the push.
+  await assertFails(setDoc(doc(db(KID), "calls", ROOM), ringing(KID, DAD, 1)));
+  await seedGrant();
+  await assertSucceeds(setDoc(doc(db(KID), "calls", ROOM), ringing(KID, DAD, 1)));
+  // End it and clear it, then the grantor direction: the parent calls the
+  // child on the same grant (the caller authored a grant naming the callee).
+  await assertSucceeds(updateDoc(doc(db(KID), "calls", ROOM), { status: "ENDED" }));
+  await assertSucceeds(deleteDoc(doc(db(KID), "calls", ROOM)));
+  await assertSucceeds(setDoc(doc(db(DAD), "calls", ROOM), ringing(DAD, KID, 1)));
+});
+
+test("consent-gate: an expired, wrong-scope, or not-yet-started grant denies RINGING", async () => {
+  // Expired.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "calls", ROOM, "consents", KID), {
+      granteeUid: KID, grantorUid: DAD, scopes: ["CALL"], grantSeq: 1,
+      grantedAt: Timestamp.fromMillis(Date.now() - 60_000),
+      expiresAt: Timestamp.fromMillis(Date.now() - 1000),
+    });
+  });
+  await assertFails(setDoc(doc(db(KID), "calls", ROOM), ringing(KID, DAD, 1)));
+  // Wrong scope.
+  await seedGrant(KID, DAD, ["TEXT"]);
+  await assertFails(setDoc(doc(db(KID), "calls", ROOM), ringing(KID, DAD, 1)));
+  // Not yet started.
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "calls", ROOM, "consents", KID), {
+      granteeUid: KID, grantorUid: DAD, scopes: ["CALL"], grantSeq: 1,
+      grantedAt: Timestamp.fromMillis(Date.now() + 60_000),
+      expiresAt: Timestamp.fromMillis(Date.now() + 30 * 86_400_000),
+    });
+  });
+  await assertFails(setDoc(doc(db(KID), "calls", ROOM), ringing(KID, DAD, 1)));
+  // And a live grant admits the same write — the denies above were about
+  // the grant, not the room.
+  await seedGrant();
+  await assertSucceeds(setDoc(doc(db(KID), "calls", ROOM), ringing(KID, DAD, 1)));
+});
+
+test("consent-gate: ending a call needs no grant", async () => {
+  // A grant must not be needed to hang up: the room exists (seeded, as a
+  // pre-grant room would), no grant is seeded, and ending still succeeds.
+  await seed(ringing(KID, DAD, 1));
+  await assertSucceeds(updateDoc(doc(db(DAD), "calls", ROOM), { status: "ENDED" }));
+  await seed({ ...ringing(KID, DAD, 1), status: "CONNECTED" });
+  await assertSucceeds(updateDoc(doc(db(KID), "calls", ROOM), { status: "DECLINED" }));
+});
+
+test("consent-gate: ptt, chat and photos each need their own scope", async () => {
+  // A CALL-only grant authorises a ring and nothing else.
+  await seedGrant(KID, DAD, ["CALL"]);
+  await assertFails(addDoc(collection(db(KID), "calls", ROOM, "ptt"), clip(KID)));
+  await assertFails(addDoc(chatOf(KID), msg(KID, "hi dad")));
+  await assertFails(addDoc(photosOf(KID), photoMeta(KID)));
+  // The full grant admits all three — and the grantor direction admits the
+  // parent's clip too.
+  await seedGrant();
+  await assertSucceeds(addDoc(collection(db(KID), "calls", ROOM, "ptt"), clip(KID)));
+  await assertSucceeds(addDoc(chatOf(KID), msg(KID, "hi dad")));
+  await assertSucceeds(addDoc(photosOf(KID), photoMeta(KID)));
+  await assertSucceeds(addDoc(collection(db(DAD), "calls", ROOM, "ptt"), clip(DAD)));
 });
