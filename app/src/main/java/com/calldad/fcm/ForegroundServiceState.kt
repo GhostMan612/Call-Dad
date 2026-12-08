@@ -21,6 +21,14 @@ package com.calldad.fcm
  * value the caller must handle ([PromoteOutcome]) rather than a boolean
  * that invites a shortcut, and the loud notification is gated on the state
  * ([mayPostLoud]) rather than on "we got this far in the function".
+ *
+ * Pass 3 (REA 2026-12-08) corrected the citation: Signal's onCreate()
+ * promotion (29796f5, 2023-05-05) was an experiment, reverted 48 days
+ * later by 68042fc ("No longer call startForeground in onCreate",
+ * 2023-06-22). The state machine itself was introduced AFTER the revert
+ * in 9af888a (2023-07-12) and is intact at Signal HEAD a9e65a59
+ * (2026-12-03), where onCreate() logs only and promotion happens in
+ * onStartCommand() only. Cite 68042fc + HEAD, never 29796f5.
  */
 enum class FgsState {
     /** Not running. The only state from which a start is fresh. */
@@ -37,7 +45,11 @@ enum class FgsState {
 
 /** Why a promotion failed. The ladder in CallForegroundService retries only
  * on [SECURITY] (a different foreground-service type may be permitted where
- * `phoneCall` was not); the other two go straight to the gated fallback. */
+ * `phoneCall` was not); the other four go straight to the gated fallback.
+ * Each of the four pass-3 failures (REA 2026-12-08, Android 14 / targetSdk
+ * 35) is a distinct value, never folded into [OTHER]: a generic catch is
+ * how a missing type or a missed deadline would have been misread as a
+ * background-start refusal and "fixed" by retrying the wrong thing. */
 enum class PromoteFailure {
     /** The platform refused the `phoneCall` type (missing permission or a
      * type the manifest does not declare). */
@@ -45,8 +57,43 @@ enum class PromoteFailure {
     /** The platform refused to start a foreground service right now
      * (background-start restriction). */
     START_NOT_ALLOWED,
+    /** The service declared no foreground-service type (or the type
+     * argument was 0): `MissingForegroundServiceTypeException`, API 34+.
+     * A sibling of [START_NOT_ALLOWED] under
+     * `ServiceStartNotAllowedException`, not a subclass of it — the two
+     * must be caught separately. */
+    MISSING_TYPE,
+    /** The service did not call `startForeground()` within a few seconds
+     * of `startForegroundService()`. The platform type is the @hide
+     * `android.app.RemoteServiceException$ForegroundServiceDidNotStartInTimeException`,
+     * delivered by the system as a process crash, so the service matches
+     * it by class name (see CallForegroundService.tryPromote) instead of
+     * naming it in a catch clause. Distinct from [OTHER] on purpose:
+     * the fix is "promote sooner", not "retry the start". */
+    DID_NOT_START_IN_TIME,
     /** Anything else that escaped the promotion. */
     OTHER
+}
+
+/**
+ * How loud the ring may be, once consent and liveness have both passed
+ * (pass 3, REA 2026-12-08). FULL is the normal path; the other two are the
+ * degraded-ringing branch for a device that will not show the full call
+ * UI. Degraded is still a ring — audio + vibration always run — it is
+ * only the notification that steps down, never the call itself.
+ */
+enum class RingMode {
+    /** Loud notification + full-screen intent + audio/vibration. */
+    FULL,
+    /** Loud notification without the full-screen intent (heads-up only)
+     * + audio/vibration. Full-screen-intent special access (API 34+) is
+     * denied or unavailable. */
+    NO_FULL_SCREEN_INTENT,
+    /** `POST_NOTIFICATIONS` denied (API 33+): the drawer shows nothing,
+     * so the ring is audio + vibration only, plus a best-effort
+     * low-importance notification on the silent channel. Never the
+     * high-importance call channel. */
+    DEGRADED
 }
 
 /**

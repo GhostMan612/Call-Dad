@@ -6,13 +6,17 @@
 // Location: app/src/main/java/com/calldad/fcm/CallForegroundService.kt
 package com.calldad.fcm
 
+import android.Manifest
 import android.app.KeyguardManager
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.app.ForegroundServiceStartNotAllowedException
+import android.app.MissingForegroundServiceTypeException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -66,10 +70,17 @@ import kotlinx.coroutines.withTimeoutOrNull
  * high-importance call channel for a call their grown-up had turned off.
  * Promotion failure now returns a [PromoteOutcome.Failed] naming the reason:
  * a SECURITY failure retries once as `mediaPlayback` (a type the platform
- * may permit where `phoneCall` was not), anything else goes straight to the
- * CONSENT-GATED fallback, and the loud notification is gated on
+ * may permit where `phoneCall` was not); a background-start refusal, a
+ * missing type, a missed promotion deadline, or anything else goes straight
+ * to the CONSENT-GATED fallback, and the loud notification is gated on
  * [CallServiceStateMachine.mayPostLoud]. The raw poster is never called
  * from this file.
+ *
+ * Pass 3 (REA 2026-12-08) added the four failure states
+ * ([PromoteFailure]) and the degraded-ringing branch ([RingMode]): a
+ * denied `POST_NOTIFICATIONS` or a denied full-screen intent steps the
+ * notification down instead of silencing the call. Signal citation:
+ * 68042fc + HEAD a9e65a59 (see ForegroundServiceState.kt), never 29796f5.
  */
 class CallForegroundService : Service() {
 
@@ -125,8 +136,11 @@ class CallForegroundService : Service() {
      *  2. On a SECURITY failure only, retry once as `mediaPlayback` — a type
      *     the platform may permit where `phoneCall` was not (and the one the
      *     manifest now also declares). A background-start refusal
-     *     (START_NOT_ALLOWED) or anything else is not retried: retrying a
-     *     platform "not right now" is how a service gets into a start loop.
+     *     (START_NOT_ALLOWED), a missing type (MISSING_TYPE), a missed
+     *     promotion deadline (DID_NOT_START_IN_TIME), or anything else is
+     *     not retried: retrying a platform "not right now" is how a service
+     *     gets into a start loop, and retrying a missing type or a missed
+     *     deadline with a different type fixes neither.
      *  3. If both fail, the machine goes to STOPPED and the CONSENT-GATED
      *     fallback is posted ([CallMessagingService.postConsentGatedFallback]).
      *     A revoked child's phone then sees nothing at all — which is the
@@ -168,10 +182,29 @@ class CallForegroundService : Service() {
      * decide — and the decision is in exactly one place
      * ([tryPromoteWithLadder]), not smeared across catch blocks.
      *
-     * `ForegroundServiceStartNotAllowedException` is a subclass of
+     * Catch order matters. `MissingForegroundServiceTypeException` and
+     * `ForegroundServiceStartNotAllowedException` are siblings under
+     * `ServiceStartNotAllowedException` (both extend `IllegalStateException`),
+     * so either order between them is reachable — but both must precede the
+     * `IllegalStateException` net below, or the distinction between "no
+     * type declared" and "not allowed right now" would be swallowed into
+     * OTHER. `ForegroundServiceStartNotAllowedException` is a subclass of
      * `IllegalStateException`, so it is caught FIRST: catching the parent
      * first would swallow the distinction between "the platform refused
      * right now" and "something else went wrong".
+     *
+     * The promotion deadline has no catchable type of its own. The timeout
+     * is the @hide `android.app.RemoteServiceException$ForegroundServiceDidNotStartInTimeException`
+     * (AOSP `RemoteServiceException.java`), which the system delivers as a
+     * process crash via `ActivityThread.scheduleCrash` — it is NOT in the
+     * public SDK and cannot be named in a catch clause, so it is matched by
+     * class name in the `Throwable` branch instead. That match is a safety
+     * net for any synchronous surfacing, not the defense: the defense is
+     * that this service promotes synchronously in `onStartCommand`, before
+     * any work, which is the order the platform requires. Either way the
+     * failure is a distinct [PromoteFailure.DID_NOT_START_IN_TIME], never
+     * folded into OTHER and never silently swallowed: the ladder logs it
+     * and takes the gated fallback.
      *
      * THE SILENT CHANNEL, ALWAYS. The FGS-start deadline is strict and
      * startForeground must run before any network read, so consent CANNOT
@@ -195,6 +228,8 @@ class CallForegroundService : Service() {
                 type
             )
             PromoteOutcome.Promoted
+        } catch (e: MissingForegroundServiceTypeException) {
+            PromoteOutcome.Failed(PromoteFailure.MISSING_TYPE)
         } catch (e: ForegroundServiceStartNotAllowedException) {
             PromoteOutcome.Failed(PromoteFailure.START_NOT_ALLOWED)
         } catch (e: SecurityException) {
@@ -202,7 +237,11 @@ class CallForegroundService : Service() {
         } catch (e: IllegalStateException) {
             PromoteOutcome.Failed(PromoteFailure.OTHER)
         } catch (e: Throwable) {
-            PromoteOutcome.Failed(PromoteFailure.OTHER)
+            if (e.javaClass.name == TIMEOUT_EXCEPTION_CLASS_NAME) {
+                PromoteOutcome.Failed(PromoteFailure.DID_NOT_START_IN_TIME)
+            } else {
+                PromoteOutcome.Failed(PromoteFailure.OTHER)
+            }
         }
     }
 
@@ -307,12 +346,18 @@ class CallForegroundService : Service() {
             return
         }
 
-        // Consent allowed AND the room is confirmed live. NOW the notification
-        // becomes a real incoming-call notification, on the high-importance
-        // channel, with the full-screen intent — because up to this point the
-        // child has seen nothing audible. Same notification id, so this is an
-        // update rather than a second notification.
-        promoteNotification(callId, seq)
+        // Consent allowed AND the room is confirmed live. NOW the ring starts.
+        //
+        // The mode is degraded, not silent, when the device will not show the
+        // full call UI: `POST_NOTIFICATIONS` denied (API 33+) means no drawer
+        // notification at all, and a denied full-screen intent (API 34+)
+        // means heads-up only. Either way the audio + vibration ring still
+        // runs — a permission the parent never granted must not turn a call
+        // into silence, and a denied FSI must not crash the ring. See
+        // [resolveRingMode].
+        val ringMode = resolveRingMode()
+        WebRtcLog.transition("FGS ring mode: $ringMode")
+        promoteNotification(callId, seq, ringMode)
         CallAudioManager.startRinging(applicationContext, CallAudioManager.OWNER_SERVICE)
 
         delay(RING_TIMEOUT_MS)
@@ -321,14 +366,21 @@ class CallForegroundService : Service() {
     }
 
     /**
-     * Re-posts [NOTIFICATION_ID] on the loud call channel. Only reached after
-     * consent and liveness have both passed — and only while the machine says
-     * the service is foregrounded (B-03): a failed promotion must never post
-     * loud, because loud is the thing the consent gate exists to control.
+     * Re-posts [NOTIFICATION_ID] as the real incoming-call notification.
+     * Only reached after consent and liveness have both passed — and only
+     * while the machine says the service is foregrounded (B-03): a failed
+     * promotion must never post loud, because loud is the thing the consent
+     * gate controls. The [ringMode] decides how loud "loud" is: FULL is
+     * the high-importance channel with the full-screen intent,
+     * NO_FULL_SCREEN_INTENT is the same notification as a heads-up,
+     * DEGRADED is a best-effort low-importance record — never the
+     * high-importance channel, which cannot display without
+     * `POST_NOTIFICATIONS` and must not be posted ungated. The audio +
+     * vibration ring ([CallAudioManager.startRinging]) runs in every mode.
      */
-    private fun promoteNotification(callId: String, seq: Int) {
+    private fun promoteNotification(callId: String, seq: Int, ringMode: RingMode) {
         if (!stateMachine.mayPostLoud()) {
-            WebRtcLog.transition("FGS loud notification withheld: service not started")
+            WebRtcLog.transition("FGS ring notification withheld: service not started")
             return
         }
         runCatching {
@@ -337,10 +389,46 @@ class CallForegroundService : Service() {
                 buildIncomingCallNotification(
                     silent = false,
                     callId = callId,
-                    seq = seq
+                    seq = seq,
+                    ringMode = ringMode
                 )
             )
         }
+    }
+
+    /**
+     * Which ring the device can actually show (pass 3, REA 2026-12-08).
+     *
+     * Two independent gates, checked in the order that loses the least:
+     * `POST_NOTIFICATIONS` (API 33+) decides whether ANY drawer
+     * notification can appear — denial does not stop the FGS from starting,
+     * it only hides the notice, so the mode is DEGRADED and the ring falls
+     * back to audio + vibration. Full-screen-intent special access (API 34+)
+     * is checked with `canUseFullScreenIntent()` and never assumed: the
+     * Play default grant depends on a declaration this repo has not
+     * verified, and the user can revoke it. Below API 33 / 34 the gates do
+     * not exist (notifications are opt-out, FSI is freely available by
+     * declaration), so those legs stay FULL.
+     *
+     * Deliberately NOT the self-managed-calls exemption: it needs all three
+     * of `MANAGE_OWN_CALLS` + `ConnectionService` + `registerPhoneAccount()`,
+     * and this repo has no `ConnectionService` — so the exemption does not
+     * apply and must not be assumed.
+     */
+    private fun resolveRingMode(): RingMode {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return RingMode.DEGRADED
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val nm = getSystemService(NotificationManager::class.java)
+            if (nm != null && !nm.canUseFullScreenIntent()) {
+                return RingMode.NO_FULL_SCREEN_INTENT
+            }
+        }
+        return RingMode.FULL
     }
 
     /**
@@ -393,11 +481,18 @@ class CallForegroundService : Service() {
      *   no category, so a revoked child's phone stays dark and silent until
      *   `promoteNotification` says otherwise. false is the real thing, posted
      *   only after consent AND a server-confirmed live room.
+     * @param ringMode how loud the non-silent notification may be (pass 3):
+     *   FULL posts on the high-importance channel with the full-screen
+     *   intent; NO_FULL_SCREEN_INTENT posts the same notification as a
+     *   heads-up; DEGRADED posts a low-importance record on the silent
+     *   channel instead — never the high-importance channel. Ignored when
+     *   [silent] is true.
      */
     private fun buildIncomingCallNotification(
         silent: Boolean,
         callId: String,
-        seq: Int
+        seq: Int,
+        ringMode: RingMode = RingMode.FULL
     ): Notification {
         val fullScreenIntent = Intent(this, MainActivity::class.java).apply {
             action = ACTION_INCOMING_CALL
@@ -431,7 +526,28 @@ class CallForegroundService : Service() {
                 .build()
         }
 
-        return NotificationCompat.Builder(this, CallDadApplication.CHANNEL_INCOMING_CALL)
+        if (ringMode == RingMode.DEGRADED) {
+            // POST_NOTIFICATIONS denied: the drawer will show nothing, so
+            // there is nothing to gain — and everything to lose — by posting
+            // on the high-importance call channel. Best effort only: a
+            // low-importance record on the silent channel, same id, so the
+            // ring is visible in the Task Manager and if the permission is
+            // later granted. The actual ring is CallAudioManager (ringtone
+            // + vibration), which does not need the permission.
+            return NotificationCompat.Builder(this, CallDadApplication.CHANNEL_RING_PENDING_CONSENT)
+                .setSmallIcon(R.drawable.ic_call)
+                .setContentTitle(getString(R.string.incoming_call_title))
+                .setContentText(getString(R.string.incoming_call_text))
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setOngoing(true)
+                .setAutoCancel(true)
+                .setContentIntent(fullScreenPi)
+                .setSilent(true)
+                .build()
+        }
+
+        val builder = NotificationCompat.Builder(this, CallDadApplication.CHANNEL_INCOMING_CALL)
             .setSmallIcon(R.drawable.ic_call)
             .setContentTitle(getString(R.string.incoming_call_title))
             .setContentText(getString(R.string.incoming_call_text))
@@ -440,8 +556,10 @@ class CallForegroundService : Service() {
             .setOngoing(true)
             .setAutoCancel(true)
             .setContentIntent(fullScreenPi)
-            .setFullScreenIntent(fullScreenPi, takeOverScreen)
-            .build()
+        if (ringMode == RingMode.FULL) {
+            builder.setFullScreenIntent(fullScreenPi, takeOverScreen)
+        }
+        return builder.build()
     }
 
     companion object {
@@ -467,6 +585,26 @@ class CallForegroundService : Service() {
          */
         private const val LIVE_CONFIRM_MS = 6_000L
 
+        /**
+         * Fully-qualified name of the @hide
+         * `android.app.RemoteServiceException$ForegroundServiceDidNotStartInTimeException`
+         * (pass 3). The type is not in the public SDK, so `tryPromote`
+         * matches it by name instead of naming it in a catch clause.
+         */
+        private const val TIMEOUT_EXCEPTION_CLASS_NAME =
+            "android.app.RemoteServiceException\$ForegroundServiceDidNotStartInTimeException"
+
+        /**
+         * The ONLY entry point for starting this service: from
+         * [CallMessagingService.handleRing] on an FCM push. There is
+         * deliberately no `BOOT_COMPLETED` restart of this service anywhere
+         * in the app (pass 3, REA 2026-12-08): at targetSdk 35 a
+         * `BOOT_COMPLETED` receiver may not launch a `phoneCall` foreground
+         * service — the platform throws
+         * `ForegroundServiceStartNotAllowedException`. Do not re-add one;
+         * a missed call after a reboot is recovered by the next push, not
+         * by a boot receiver.
+         */
         fun startIncomingCall(context: Context, callId: String, seq: Int) {
             val intent = Intent(context, CallForegroundService::class.java)
                 .putExtra(EXTRA_CALL_ID, callId)

@@ -341,9 +341,9 @@ class DocTruthRegressionTest {
             Regex("""^\s*@Test""", RegexOption.MULTILINE).findAll(classFile.readText()).count()
         }
         assertTrue(
-            "expected 297 @Test methods across the suite (594 across both flavors) " +
+            "expected 301 @Test methods across the suite (602 across both flavors) " +
                 "but found $testMethods -- update the recorded gate counts",
-            testMethods == 297
+            testMethods == 301
         )
 
         // The recorded TEXT, not just the source. These are the four files that
